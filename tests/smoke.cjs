@@ -350,6 +350,23 @@ async function until(fn, ms = 3000) {
     expect(title === 'Changed', `title "${title}"`);
     await button('reset').click();
   });
+  await check('a filter with no column of its own works from setState and saved views', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      t.setState({ filters: { area: ['North'] } });
+      const state = t.getState().filters.area?.values ?? null;
+      const range = document.querySelector('#control [data-dt-range]').textContent;
+      const views = t.getViews();
+      t.setViews([...views, { name: 'North only', state: { filters: { area: ['North'] } } }]);
+      const kept = t.getViews().at(-1).state.filters?.area?.values ?? null;
+      t.setViews(views);
+      return { state, range, kept };
+    });
+    expect(JSON.stringify(got.state) === '["North"]', `state ${JSON.stringify(got.state)}`);
+    expect(got.range === '1–25 of 32', `range ${got.range}`);
+    expect(JSON.stringify(got.kept) === '["North"]', `saved view ${JSON.stringify(got.kept)}`);
+    await button('reset').click();
+  });
   await check('setState drops filters on unknown columns and unknown conditions', async () => {
     await page.evaluate(() => window.demoTables.control.setState({ filters: { gone: ['x'], urgency: { op: 'bogus', values: ['High'] }, status: { op: 'is', values: 'Booked' } } }));
     expect(await range(ctl).textContent() === '1–25 of 64', `range ${await range(ctl).textContent()}`);

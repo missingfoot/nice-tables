@@ -29,6 +29,9 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 let booked = 0;   // how many times Mark booked has run
 const control = mountTable(document.getElementById('control')!, {
   ...base,
+  // A filter with no column of its own: the area each referral comes from
+  rows: base.rows!.map((r, i) => ({ ...r, area: i % 2 ? 'South' : 'North' })),
+  filters: [...base.filters, { key: 'area', label: 'Area', options: ['North', 'South'] }],
   initialViews: kept ?? undefined,
   actions: [
     ...base.actions.filter((a) => a.id !== 'booked'),

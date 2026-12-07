@@ -331,22 +331,25 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   });
   const preset = (v: ViewPreset): State => {
     const s = fresh();
-    Object.entries(v.filters ?? {}).forEach(([k, values]) => { if (known(k)) s.filters[k] = { op: 'is', values: [...values], text: '' }; });
+    Object.entries(v.filters ?? {}).forEach(([k, values]) => { if (filterable(k)) s.filters[k] = { op: 'is', values: [...values], text: '' }; });
     if (v.sort) s.sort = copy(Array.isArray(v.sort) ? v.sort : [v.sort]);
     return s;
   };
   // Any part of a state from the app (setState, or a kept view) on top of another, made whole and checked: unknown
   // columns are dropped, and every column stays in the order
   const known = (k: string) => columns.some((c) => c.key === k);
+  // A filter can be on a column, or on a field with a filter of its own in the config and no column
+  const filterable = (k: string) => known(k) || filterDefs.some((f) => f.key === k);
   const ops: Op[] = ['is', 'not', 'has', 'lacks'];
   const normalise = (p: TableStateInput, base: State): State => {
     const s = copy(base);
     if (typeof p.search === 'string') s.search = p.search;
     if (p.filters) {
-      // Only columns the table has, and conditions it knows: a filter on a column that's gone would hide every row
+      // Only columns the table has (or filters it has), and conditions it knows: a filter on a column that's gone would
+      // hide every row
       s.filters = {};
       for (const [k, c] of Object.entries(p.filters)) {
-        if (!known(k) || !c || typeof c !== 'object') continue;
+        if (!filterable(k) || !c || typeof c !== 'object') continue;
         const cond: Cond = Array.isArray(c) ? { op: 'is', values: c.map(String), text: '' }
           : { op: c.op ?? 'is', values: Array.isArray(c.values) ? c.values.map(String) : [], text: typeof c.text === 'string' ? c.text : '' };
         if (ops.includes(cond.op)) s.filters[k] = cond;

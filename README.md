@@ -120,7 +120,7 @@ Each element gets a React root of its own in its cell, unmounted when the cell i
 | `setRows(rows)` | Replaces the rows, keeping the search, filters, sort and page, and the selection of rows that are still there. |
 | `getRows()` | The rows the table has (with any changes actions made). |
 | `getState()` | The table as it stands: a `TableState`. |
-| `setState(partial)` | Changes any part of the state, as if the visitor had. |
+| `setState(partial)` | Changes any part of the state, as if the visitor had. Filters on keys that are neither a column nor one of `filters`, and conditions it doesn't know, are left out. |
 | `getSelection()` | The selected rows' ids, in the order they were picked. |
 | `getSelectedRows()` | The selected rows. |
 | `setSelection(ids)` | Selects these rows. Ids of rows the table doesn't have are ignored, except in server mode, where they stay selected until their page arrives (`getSelection` includes them, `getSelectedRows` doesn't yet). |
