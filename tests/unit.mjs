@@ -33,6 +33,14 @@ check('links keep web, mail, phone and same-site addresses', () => {
     expect(html.includes('href="'), `dropped ${href}: ${html}`);
   }
 });
+check('dates: timestamps, Date objects and ISO strings are shown as dates; digits in a string and other text are not', () => {
+  const d = cells.date();
+  const t = Date.UTC(2025, 2, 1);
+  for (const v of [t, new Date(t), '2025-03-01', '2025-03-01T00:00:00Z']) expect(out(d, v) === '1 Mar', `${String(v)}: ${out(d, v)}`);
+  expect(out(d, String(t)) === String(t), `a string of digits: ${out(d, String(t))}`);
+  expect(out(d, 'TBC') === 'TBC', `text: ${out(d, 'TBC')}`);
+  for (const v of [NaN, Infinity, new Date('nope')]) expect(out(d, v).includes('–'), `${String(v)}: ${out(d, v)}`);
+});
 check('currency takes fraction digits without throwing', () => {
   expect(out(cells.currency('GBP'), 1234.5) === '£1,235', `default: ${out(cells.currency('GBP'), 1234.5)}`);
   expect(out(cells.currency('GBP', { minimumFractionDigits: 2 }), 1234.5) === '£1,234.50', 'minimumFractionDigits: 2');

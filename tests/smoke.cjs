@@ -470,6 +470,50 @@ async function until(fn, ms = 3000) {
     await button('reset').click();
     expect(!wrong.length, `not last: ${wrong.join(', ')}`);
   });
+  await check('ISO date strings and Date objects sort, filter and show as dates, like timestamps', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      const ids = () => [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow).join();
+      const run = () => {
+        t.setState({ sort: [{ key: 'received', dir: 1 }], pageSize: 100, dates: { preset: '' } });
+        const order = ids();
+        t.setState({ dates: { preset: 'custom', from: '2026-01-01', to: '2100-01-01' } });
+        return { order, range: document.querySelector('#control [data-dt-range]').textContent };
+      };
+      try {
+        const numbers = run();
+        t.setRows(keep.map((r, i) => ({ ...r, received: i % 2 ? new Date(r.received).toISOString() : new Date(r.received) })));
+        const other = run();
+        const cell = document.querySelector('#control [data-dt-body] tr').children[2].textContent.trim();
+        return { same: numbers.order === other.order, ranges: [numbers.range, other.range], cell };
+      } finally {
+        t.setRows(keep);
+        t.setState({ pageSize: 25, dates: { preset: '' } });
+      }
+    });
+    await button('reset').click();
+    expect(got.same, 'not the same order as timestamps');
+    expect(got.ranges[0] === got.ranges[1], `filtered: ${got.ranges.join(' vs ')}`);
+    expect(/^\d{1,2} [A-Z][a-z]{2}$/.test(got.cell), `cell shows ${got.cell}`);
+  });
+  await check('cards with a date that isn\'t finite (NaN, Infinity) draw, with no corner date', async () => {
+    const before = errors.length;
+    await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      try {
+        // Named to come first, sorted by name, so they're on the page on show
+        t.setState({ layout: 'cards', sort: { key: 'name', dir: 1 } });
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, name: 'Aaron Able', received: NaN } : i === 1 ? { ...r, name: 'Aaron Baker', received: Infinity } : r)));
+        if (!document.querySelector('#control [data-dt-list] li')?.textContent.includes('Aaron')) throw new Error('the cards aren\'t on show');
+      } finally {
+        t.setRows(keep);
+        t.setState({ layout: 'rows', sort: { key: 'received', dir: -1 } });
+      }
+    });
+    expect(errorsSince(before).length === 0, `errors: ${errorsSince(before).join(' | ')}`);
+  });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
     const title = await ctl.locator('.dt-view-dot').getAttribute('title');

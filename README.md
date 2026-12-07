@@ -206,7 +206,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `source` | `(query: TableQuery) => Promise<TablePage>` | Server mode: fetches one page at a time. Give this or `rows`. See [Server mode](#server-mode). |
 | `columns` | `Column[]` | The columns, in order. See below. |
 | `filters` | `Filter[]` | Columns with a list of values to pick from. Any column can still be filtered by text. |
-| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Its values are timestamps in milliseconds: rows without one (or with one that isn't a number) are left out while dates are chosen, and sort last. Optional. |
+| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Its values are dates (see [Dates](#dates)): rows without one are left out while dates are chosen, and sort last. Optional. |
 | `tone` | `Record<string, string>` | Badge and dot colours by value: `blue`, `green`, `yellow`, `orange`, `red`, `purple` or `grey` (the default). |
 | `rank` | `Record<string, Record<string, number>>` | Sort orders for columns that aren't alphabetical, like urgency: `{ urgency: { Critical: 0, High: 1, Standard: 2 } }`. Optional. |
 | `search` | `string[]` | Which columns the search box looks in. |
@@ -232,7 +232,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | --- | --- | --- |
 | `key` | `string` | The row's field. |
 | `label` | `string` | The header. |
-| `type` | `CellType` | A built-in cell: `'text'` (the default), `'badge'`, `'date'`, `'number'`, `'currency'`, `'rating'`, `'progress'`, `'boolean'`, `'image'`, `'link'` or `'tags'`. See [Cells](#cells). |
+| `type` | `CellType` | A built-in cell: `'text'` (the default), `'badge'`, `'date'`, `'number'`, `'currency'`, `'rating'`, `'progress'`, `'boolean'`, `'image'`, `'link'` or `'tags'`. See [Cells](#cells). A `'date'` column sorts by date (see [Dates](#dates)), with rows that have none last. |
 | `render` | `(value, row, ctx) => string \| Node` | Draws the cell, in place of `type`. A string is trusted HTML; a node is put in the cell. Optional. |
 | `empty` | `Value` | A value shown as a dash, like "Unassigned" or an unrated 0. Optional. |
 | `format` | `(v: Value, row: Row) => string` | How a text cell shows the value, like "12 h". Text filters match both the stored and the shown value. Optional. |
@@ -290,7 +290,7 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 | --- | --- |
 | `cells.text()` | The value as text, through the column's `format`. |
 | `cells.badge()` | The value on a coloured pill (see `tone`). |
-| `cells.date(options?)` | A timestamp as a date, "27 Nov" by default; `options` are `Intl.DateTimeFormat` options (always UTC). |
+| `cells.date(options?)` | A date (see [Dates](#dates)) like "27 Nov" by default; `options` are `Intl.DateTimeFormat` options (always UTC). Text that isn't a date is shown as it is. |
 | `cells.number(options?)` | A number in the table's locale; `options` are `Intl.NumberFormat` options. |
 | `cells.currency(code = 'GBP', options?)` | Money, in whole units unless `options` give `minimumFractionDigits` or `maximumFractionDigits`. |
 | `cells.rating({ max = 5 })` | Stars for a number from 0 to `max`. |
@@ -303,6 +303,10 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address as browsers read it: without the spaces and control characters at either end, and without tabs and line breaks anywhere, so `java\tscript:` is refused too. Other spaces stay, so `My Doc:v2.pdf` is kept as a relative address.
 
 A renderer that throws doesn't break the table: its cell shows a dash, and the console names the column (once per column).
+
+### Dates
+
+A date is a timestamp in milliseconds (a finite number), a `Date`, or a string `Date.parse` reads, such as `'2025-03-01'` or `'2025-03-01T09:30:00Z'`. Anything else is no date, including a string of digits such as `'1700000000000'`: give timestamps as numbers. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all read dates this way.
 
 ### Cards
 

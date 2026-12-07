@@ -88,6 +88,18 @@ export const safeHref = (href: string): string => {
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(bare)?.[1].toLowerCase();
   return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme) ? out : '';
 };
+/** The one reading of a date, for cells, filters, sorting and export. A date is a finite number (a timestamp in
+ *  milliseconds), a valid Date, or a string Date.parse understands, like '2025-03-01' or '2025-03-01T09:30:00Z'.
+ *  Anything else is no date (NaN), including a string of digits ('1700000000000'): give timestamps as numbers */
+export const dateOf = (v: unknown): number => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  if (v instanceof Date) return v.getTime();
+  if (typeof v === 'string') {
+    const s = v.trim();
+    return !s || /^[+-]?\d+(\.\d+)?$/.test(s) ? NaN : Date.parse(s);
+  }
+  return NaN;
+};
 /** Nothing to show: no value, or an empty one. Number cells show a dash for it rather than 0 */
 const blank = (v: Value) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 const dash = () => trust('<span class="dt-dim">–</span>');
@@ -100,9 +112,15 @@ export const cells = {
   /** The value on a coloured pill, its colour from the config's `tone` */
   badge: (): CellRenderer => (v, _r, ctx) => trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(String(v)))}">${escape(v)}</span>`),
 
-  /** A date (a timestamp in milliseconds), like "27 Nov" (or `options` for Intl.DateTimeFormat; always UTC) */
-  date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) =>
-    blank(v) ? dash() : trust(typeof v === 'number' && isFinite(v) ? escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(v)) : escape(v)),
+  /** A date (see dateOf: a timestamp, a Date or an ISO string), like "27 Nov" (or `options` for
+   *  Intl.DateTimeFormat; always UTC). Text that isn't a date is shown as it is */
+  date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) => {
+    if (blank(v)) return dash();
+    const d = dateOf(v);
+    if (Number.isFinite(d)) return trust(escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(d)));
+    // Text that isn't a date is shown as it is ('TBC'); anything else (NaN, an invalid Date) as nothing
+    return typeof v === 'string' ? trust(escape(v)) : dash();
+  },
 
   /** A number, in the table's locale (with Intl.NumberFormat `options`) */
   number: (options: Intl.NumberFormatOptions = {}): CellRenderer => (v, _r, ctx) =>

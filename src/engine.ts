@@ -4,12 +4,12 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { ratioOf, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { dateOf, ratioOf, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
 /** A cell's value: text, a number (dates are timestamps), true or false, a list (for tags), or nothing */
-export type Value = string | number | boolean | null | undefined | string[];
+export type Value = string | number | boolean | null | undefined | string[] | Date;
 /** A row's id: unique among the rows, as a number or a string ("7" and 7 count as the same id) */
 export type Id = string | number;
 export type Row = { id: Id } & Record<string, Value>;
@@ -562,7 +562,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const hook = <T,>(name: string, fn: () => T, fallback: T) => guard(`card ${name}`, fn, fallback);
     if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml)}</div>${rowButton(r)}</li>`;
     const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
-    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && typeof r[dateKey] === 'number' ? esc(fmt(r[dateKey] as number)) : '';
+    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateOf(r[dateKey])) ? esc(fmt(dateOf(r[dateKey]))) : '';
     return `
       <li${sel ? ` class="${sel.trim()}"` : ''}>
         ${box(r)}
@@ -624,12 +624,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const searchCols = config.search.map((k) => ({ k, col: columns.find((c) => c.key === k) }));
   const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : valueText(r[k]))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
-  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v ?? '');
+  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v instanceof Date ? v.getTime() : v ?? '');
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
   const sortKey = (v: string | number) => (missing(v) ? null : v);
-  // A date as a number (a timestamp), or NaN for no date: null, '', ' ', false, a list, or not a number
-  const dateOf = (v: unknown) => (missing(v) || typeof v === 'boolean' || Array.isArray(v) || (typeof v === 'string' && !v.trim()) ? NaN : Number(v));
+  // Dates: see dateOf (in cells.ts) for what counts as one
   const isDateCol = (key: string) => key === dateKey || colOf(key)?.type === 'date';
   const dateSort = (v: unknown) => { const d = dateOf(v); return Number.isFinite(d) ? d : null; };
 
@@ -1284,8 +1283,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const value = (c: Column, r: Row): string | number => {
       const v = r[c.key];
       if (c.exportValue) return c.exportValue(r);
-      if (c.type === 'date' && typeof v === 'number' && isFinite(v)) return iso(v);
-      return Array.isArray(v) ? v.join('; ') : typeof v === 'boolean' ? String(v) : v ?? '';
+      if (c.type === 'date' && Number.isFinite(dateOf(v))) return iso(dateOf(v));
+      return Array.isArray(v) ? v.join('; ') : typeof v === 'boolean' ? String(v) : v instanceof Date ? (Number.isFinite(v.getTime()) ? v.toISOString() : '') : v ?? '';
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }
