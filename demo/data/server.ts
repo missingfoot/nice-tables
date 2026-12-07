@@ -66,7 +66,8 @@ export function answer(q: Omit<TableQuery, 'signal' | 'page' | 'pageSize'>): Row
     if (q.dates) {
       const [from, to] = q.dates;
       const t = r.received as number;
-      if ((from !== null && t < from) || (to !== null && t > to)) return false;
+      // The last day is all of that day, as in the table
+      if ((from !== null && t < from) || (to !== null && t >= to + day)) return false;
     }
     for (const [key, c] of Object.entries(q.filters)) {
       const v = String(r[key] ?? '');

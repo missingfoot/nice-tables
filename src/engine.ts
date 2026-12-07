@@ -4,7 +4,7 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { dateOf, isDateLike, isoText, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { dateOf, isoText, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
@@ -113,7 +113,7 @@ export type TableConfig = {
   source?: (query: TableQuery) => Promise<TablePage>;
   columns: Column[];
   filters: Filter[];
-  /** The date column, if there is one, filtered with presets or a custom range up to `today` */
+  /** The date column, if there is one, filtered with presets or a custom range up to `today` (any time on the current day) */
   date?: { key: string; label: string; today: number; earliest: number };
   /** Badge and dot colours by value: blue, green, yellow, orange, red, purple or grey */
   tone: Record<string, string>;
@@ -251,7 +251,8 @@ export type TableInstance = {
 
 const day = 86400000;
 const esc = (s: Value) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
+// A day as YYYY-MM-DD (up to the T, so years past 9999 keep their whole date)
+const iso = (t: number) => { const s = new Date(t).toISOString(); return s.slice(0, s.indexOf('T')); };
 const parse = (s: string) => (s ? Date.parse(`${s}T00:00:00Z`) : NaN);
 const copy = <T,>(s: T): T => JSON.parse(JSON.stringify(s));
 
@@ -287,7 +288,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const { signal } = stop;
   const { noun, title, columns, filters: filterDefs, tone, actions: actionDefs } = config;
   const dateKey = config.date?.key ?? '';
-  const today = config.date?.today ?? 0;
+  // Today is any time on the current day: its UTC midnight is what the presets count from
+  const today = Math.floor((config.date?.today ?? 0) / day) * day;
   let rows = config.rows ?? [];
   const source = config.source;
   const L: Labels = { ...defaultLabels, ...config.labels };
@@ -576,7 +578,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         <div class="dt-list-top"><span class="dt-list-name">${esc(nameOf(r))}</span><span class="dt-list-date">${corner}</span></div>
         ${rowButton(r)}
         <div class="dt-list-sub">${hook('sub', () => text(config.card.sub?.(r, cx)), '')}</div>
-        <div class="dt-list-badges">${Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(String(x)))).join('') : put(b)}</div>
+        <div class="dt-list-badges">${Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(textOfValue(x)))).join('') : put(b)}</div>
       </li>`;
   };
 
@@ -618,8 +620,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const v = col?.filterValue ? col.filterValue(r) : r[key];
     return Array.isArray(v) ? v.map((x) => textOfValue(x)) : [textOfValue(v)];
   };
+  // 'contains' looks in the same text as the search: on a date column, the date as YYYY-MM-DD and as day and month
   const textOf = (r: Row, key: string) => {
     const col = colOf(key);
+    if (isDateCol(key) && !col?.filterValue) return `${dateWords(r[key])} ${col?.format ? col.format(r[key], r) : ''}`.toLowerCase();
     return `${filterOf(r, key).join(' ')} ${col?.format && !col.filterValue ? col.format(r[key], r) : ''}`.toLowerCase();
   };
   const matches = (r: Row, key: string, c: Cond) =>
@@ -628,12 +632,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     : textOf(r, key).includes(c.text.trim().toLowerCase()) === (c.op === 'has');
   // What the search box looks in: each search column's searchValue, or its value
   const searchCols = config.search.map((k) => ({ k, col: columns.find((c) => c.key === k) }));
-  // A date column's search text is the date as YYYY-MM-DD and as shown ("1 Mar"), so either finds it (not a
-  // timestamp's digits); a value that isn't a date is its text
+  // A date column's search text is the date as YYYY-MM-DD and as day and month ("1 Mar"), so either finds it (not
+  // a timestamp's digits); a value that isn't a date is its text
   const dateWords = (v: Value) => { const t = dateOf(v); return Number.isFinite(t) ? `${isoText(t)} ${fmt(t)}` : valueText(v); };
   const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : col?.type === 'date' || k === dateKey ? dateWords(r[k]) : valueText(r[k]))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
-  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : isDateLike(v) ? dateOf(v) : (v as string | number | null | undefined) ?? '');
+  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : Object.prototype.toString.call(v) === '[object Date]' ? dateOf(v) : (v as string | number | null | undefined) ?? '');
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
   const sortKey = (v: string | number) => (missing(v) ? null : v);
@@ -946,7 +950,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
   // Something to show in a message, whatever it is: JSON if it can be, else its text, else its type
   const describe = (v: unknown): string => {
-    if (v instanceof Error) return String(v);   // its name and message (JSON would give '{}')
+    try { if (v instanceof Error) return String(v); } catch { /* a getter that throws */ }   // its name and message, not '{}'
     try { const j = JSON.stringify(v); if (j !== undefined) return j; } catch { /* a bigint, or a loop */ }
     try { return String(v); } catch { return typeof v; }
   };
@@ -1005,8 +1009,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       let checked: { rows: Row[]; n: number } | string;
       let cause: unknown;
       try { checked = checkAnswer(res); } catch (err) {
-        console.error(err);
-        cause = err;
+        cause = err;   // logged once, with the message below
         checked = `nice-tables: the source's answer couldn't be read (${describe(err)})`;
       }
       if (typeof checked === 'string') { fail(new TypeError(checked, cause === undefined ? undefined : { cause })); return; }
@@ -1401,8 +1404,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const inside = menu.contains(document.activeElement);
     closeMenu();
     if (!inside) return;
-    // On a phone the search box would pop up the keyboard: the scrolling area takes focus instead
-    if (isPhone()) { scroll.tabIndex = -1; scroll.focus({ preventScroll: true }); }
+    // On a phone the search box would pop up the keyboard: the scrolling area takes focus instead, made focusable
+    // only until it loses focus
+    if (isPhone()) {
+      scroll.tabIndex = -1;
+      scroll.addEventListener('blur', () => scroll.removeAttribute('tabindex'), { once: true });
+      scroll.focus({ preventScroll: true });
+    }
     else searchInput.focus({ preventScroll: true });
   }
   // Every redraw of a menu comes through here, so a menu whose subject has gone closes instead

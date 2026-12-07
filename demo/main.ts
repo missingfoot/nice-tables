@@ -38,7 +38,7 @@ const control = mountTable(document.getElementById('control')!, {
   // A filter with no column of its own: the area each referral comes from
   rows: base.rows!.map((r, i) => ({ ...r, area: i % 2 ? 'South' : 'North' })),
   filters: [...base.filters, { key: 'area', label: 'Area', options: ['North', 'South'] }],
-  // The search looks in the date too: as stored, as YYYY-MM-DD and as shown ("2 Dec")
+  // The search looks in the date too: as YYYY-MM-DD and as day and month ("2 Dec")
   search: [...base.search, 'received'],
   initialViews: kept ?? undefined,
   actions: counted('control', [
@@ -94,7 +94,8 @@ const serverTable = mountTable(document.getElementById('server')!, {
   },
 });
 // The instances, to try in the browser's console (and for the smoke test)
-Object.assign(window, { demoTables: { single, control, server: serverTable, source: server, booked: () => booked, serverSelections, timing, applied } });
+// mountTable is here for the tests, to make a table of their own
+Object.assign(window, { demoTables: { mountTable, single, control, server: serverTable, source: server, booked: () => booked, serverSelections, timing, applied } });
 document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
   server.fail = (e.target as HTMLInputElement).checked;
 });

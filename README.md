@@ -191,7 +191,7 @@ type Id = string | number;
 type Row = { id: Id } & Record<string, Value>;
 ```
 
-Each row needs a unique `id`, a number or a string. Ids are compared as strings, so `7` and `"7"` are the same row. Dates are timestamps in milliseconds (UTC).
+Each row needs a unique `id`, a number or a string. Ids are compared as strings, so `7` and `"7"` are the same row. Dates are timestamps in milliseconds or `Date`s (see [Dates](#dates)).
 
 | Key | Type | What it does |
 | --- | --- | --- |
@@ -206,7 +206,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `source` | `(query: TableQuery) => Promise<TablePage>` | Server mode: fetches one page at a time. Give this or `rows`. See [Server mode](#server-mode). |
 | `columns` | `Column[]` | The columns, in order. See below. |
 | `filters` | `Filter[]` | Columns with a list of values to pick from. Any column can still be filtered by text. |
-| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Its values are dates (see [Dates](#dates)): rows without one are left out while dates are chosen, and sort last. Optional. |
+| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today` (any time on the current day). Its values are dates (see [Dates](#dates)): rows without one are left out while dates are chosen, and sort last. Optional. |
 | `tone` | `Record<string, string>` | Badge and dot colours by value: `blue`, `green`, `yellow`, `orange`, `red`, `purple` or `grey` (the default). |
 | `rank` | `Record<string, Record<string, number>>` | Sort orders for columns that aren't alphabetical, like urgency: `{ urgency: { Critical: 0, High: 1, Standard: 2 } }`. Optional. |
 | `search` | `string[]` | Which columns the search box looks in. |
@@ -306,16 +306,18 @@ A renderer that throws doesn't break the table: its cell shows a dash, and the c
 
 ### Dates
 
-A date is one of these, and nothing else:
+A date is a timestamp in milliseconds (a finite number within what a `Date` can hold, ±8.64e15) or a valid `Date` (from any window or frame). Nothing else is a date: strings, including ISO strings, and dayjs, moment or Luxon objects are not. Convert them when you load the rows:
 
-- a timestamp in milliseconds: a finite number within what a `Date` can hold (±8.64e15);
-- a valid `Date` (from any window or frame);
-- an object with a numeric `valueOf` and a `toISOString` (or `toISO`) function, as dayjs, moment and Luxon make: its `valueOf` is the timestamp;
-- an ISO 8601 string: `'2025-03-01'`, `'2025-03-01T09:30'`, `'2025-03-01 09:30'`, `'2025-03-01T09:30:00Z'` or with an offset (`'+01:00'` or `'+0100'`). Without an offset it's read as UTC, never local time.
+```ts
+rows.map((row) => ({ ...row, received: Date.parse(row.received) }))   // an ISO string; or new Date(row.received)
+rows.map((row) => ({ ...row, received: row.received.valueOf() }))     // dayjs or moment
+```
 
-Anything else is no date, such as a string of digits (`'1700000000000'`: give timestamps as numbers), `'2025/03/01'`, `'03/04/2025'`, `'March 1, 2025'` or `'Week 12'`. A date cell shows such text as it is; it sorts last in a date sort and is left out while dates are chosen. This reading is the same in every browser and time zone. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all use it, and so can you: `dateOf(value)` (exported) gives the timestamp, or `NaN` for no date.
+`Date.parse` reads an ISO date on its own (`'2025-03-01'`) as UTC, but a date and time without an offset (`'2025-03-01T09:30'`) as local time, so add `'Z'` if it's UTC.
 
-The date filter's range includes both its first and last days, whatever the time on them. A date column's search text is its date as YYYY-MM-DD and as shown ("2 Dec"). Elsewhere, a `Date` (or dayjs-style date) in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
+A value that isn't a date is shown as text, sorts last in a date sort and is left out while dates are chosen. Nothing about it throws. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all read dates this way, and so can you: `dateOf(value)` (exported) gives the timestamp, or `NaN` for no date.
+
+The date filter's range includes both its first and last days, whatever the time on them, and `today` can be any time on the current day. A date column's search text, and what its "contains" filters look in, is the date as YYYY-MM-DD and as day and month ("2 Dec"). Elsewhere, a `Date` in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
 
 ### Cards
 

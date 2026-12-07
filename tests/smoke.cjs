@@ -486,7 +486,7 @@ async function until(fn, ms = 3000) {
       await page.keyboard.press('Escape');
     }
   });
-  await check('ISO date strings and Date objects sort, filter and show as dates, like timestamps', async () => {
+  await check('Date objects sort, filter and show as dates, like timestamps; an ISO string is text, not a date', async () => {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
       const keep = t.getRows();
@@ -499,10 +499,19 @@ async function until(fn, ms = 3000) {
       };
       try {
         const numbers = run();
-        t.setRows(keep.map((r, i) => ({ ...r, received: i % 2 ? new Date(r.received).toISOString() : new Date(r.received) })));
+        t.setRows(keep.map((r, i) => ({ ...r, received: i % 2 ? r.received : new Date(r.received) })));
         const other = run();
         const cell = document.querySelector('#control [data-dt-body] tr').children[2].textContent.trim();
-        return { same: numbers.order === other.order, ranges: [numbers.range, other.range], cell };
+        // An ISO string: shown as it is, last in a date sort, left out while dates are chosen
+        const text = new Date(keep[0].received).toISOString();
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, received: text } : r)));
+        t.setState({ sort: [{ key: 'received', dir: -1 }], pageSize: 100, dates: { preset: '' } });
+        const rowsNow = [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')];
+        const last = rowsNow[rowsNow.length - 1];
+        const stringRow = { last: last.dataset.dtRow === String(keep[0].id), shows: last.closest('tr').children[2].textContent.trim() === text };
+        t.setState({ dates: { preset: 'custom', from: '1900-01-01', to: '2100-01-01' } });
+        stringRow.out = ![...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].some((b) => b.dataset.dtRow === String(keep[0].id));
+        return { same: numbers.order === other.order, ranges: [numbers.range, other.range], cell, stringRow };
       } finally {
         t.setRows(keep);
         t.setState({ pageSize: 25, dates: { preset: '' } });
@@ -512,6 +521,7 @@ async function until(fn, ms = 3000) {
     expect(got.same, 'not the same order as timestamps');
     expect(got.ranges[0] === got.ranges[1], `filtered: ${got.ranges.join(' vs ')}`);
     expect(/^\d{1,2} [A-Z][a-z]{2}$/.test(got.cell), `cell shows ${got.cell}`);
+    expect(got.stringRow.last && got.stringRow.shows && got.stringRow.out, `ISO string: ${JSON.stringify(got.stringRow)}`);
   });
   await check('a Date in a text column shows, searches, filters and exports as YYYY-MM-DD', async () => {
     await button('reset').click();
@@ -521,7 +531,7 @@ async function until(fn, ms = 3000) {
         const rs = t.getRows();
         window.__keep = rs;
         const at = Date.UTC(2025, 2, 1);
-        t.setRows(rs.map((r, i) => (i === 0 ? { ...r, doctor: new Date(at) } : i === 1 ? { ...r, doctor: { valueOf: () => at, toISOString: () => new Date(at).toISOString() } } : r)));
+        t.setRows(rs.map((r, i) => (i === 0 ? { ...r, doctor: new Date(at) } : i === 1 ? { ...r, doctor: new Date(at) } : r)));
         return [rs[0].name, rs[1].name];
       });
       await ctl.locator('[data-dt-search]').fill('2025-03-01');
@@ -554,12 +564,42 @@ async function until(fn, ms = 3000) {
     });
     expect(got.iso && got.shown && !got.digits, JSON.stringify(got));
   });
-  await check('Today includes a time later that day (2026-12-02T09:30:00Z)', async () => {
+  await check('a "contains" filter on a date column looks in the date as YYYY-MM-DD and as day and month, not its digits', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const r = t.getRows()[0];
+      const iso = new Date(r.received).toISOString().slice(0, 10);
+      const shown = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(r.received);
+      const has = (text) => { t.setState({ filters: { received: { op: 'has', text } } }); return [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].some((b) => b.dataset.dtRow === String(r.id)); };
+      const out = { iso: has(iso), shown: has(shown), digits: has(String(r.received)) };
+      t.setState({ filters: {} });
+      return out;
+    });
+    expect(got.iso && got.shown && !got.digits, JSON.stringify(got));
+  });
+  await check('today in the config can be any time on the day: Today still includes that morning', async () => {
+    const n = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const t = window.demoTables.mountTable(el, {
+        name: 'Today', noun: ['row', 'rows'], title: 'name',
+        columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', type: 'date' }],
+        rows: [{ id: 1, name: 'Morning', at: Date.UTC(2026, 11, 2, 9) }, { id: 2, name: 'Evening', at: Date.UTC(2026, 11, 2, 20) }, { id: 3, name: 'Day before', at: Date.UTC(2026, 11, 1, 20) }],
+        search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {}, date: { key: 'at', label: 'At', today: Date.UTC(2026, 11, 2, 15), earliest: Date.UTC(2026, 0, 1) },
+      });
+      try {
+        t.setState({ dates: { preset: 'today' } });
+        return [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow).sort().join();
+      } finally { t.destroy?.(); el.remove(); }
+    });
+    expect(n === '1,2', `Today shows rows ${n}`);
+  });
+  await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {
       const t = window.demoTables.control;
       const keep = t.getRows();
       try {
-        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, received: '2026-12-02T09:30:00Z' } : r)));
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, received: Date.UTC(2026, 11, 2, 9, 30) } : r)));
         t.setState({ dates: { preset: 'today' } });
         return [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].filter((b) => b.dataset.dtRow === String(keep[0].id)).length;
       } finally {
