@@ -1463,7 +1463,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   // Date fields have no placeholder of their own (and iPhones show them blank), so an empty one gets a "Pick a date" overlay
   const dateField = (name: string, label: string, value: string) => `<label><span>${label}</span><span class="dt-date-field">
-      <input type="date" name="${name}" min="${iso(config.date!.earliest)}" max="${iso(today)}" value="${value}"${value ? '' : ' data-empty'} />
+      <input type="date" name="${name}" min="${iso(config.date!.earliest)}" max="${iso(today)}" value="${esc(value)}"${value ? '' : ' data-empty'} />
       <span class="dt-date-ph" aria-hidden="true">${esc(L.pickADate)}</span></span></label>`;
 
   function dateSub(fromChip: boolean, _fromColumn = false) {

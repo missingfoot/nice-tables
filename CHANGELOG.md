@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Security: a custom date range restored through `setState`, `initialViews` or `setViews` is escaped in the date fields, so saved text can never be read as markup.
 - A value with no `toString` (`Object.create(null)`) or a revoked Proxy in a search column no longer stops the table mounting: turning app values into text never throws (#1).
 - `searchValue`, `filterValue`, `sortValue` and `format` hooks are guarded like renderers: one that throws gives nothing (a `sortValue` that throws sorts the row last) and the console says so once (#2).
 - A row whose getter throws no longer breaks drawing: every read of a row's value (drawing, search, filters, sort, export, the date check, row titles) is guarded, counts as nothing and is logged once (#3).

@@ -446,6 +446,24 @@ async function until(fn, ms = 3000) {
     });
     expect(got === '1–25 of 60', `range ${got}`);
   });
+  await check('a saved custom date range is text in the date fields, never markup', async () => {
+    const bad = '" autofocus onfocus="window.__xss=1';
+    await page.evaluate((v) => window.demoTables.control.setState({ dates: { preset: 'custom', from: v, to: v } }), bad);
+    try {
+      await ctl.locator('[data-dt-open="filters"]').click();
+      const menu = page.locator('#control [data-dt-menu]');
+      await menu.locator('.dt-opt[data-dt-cat]').last().click();
+      const got = await page.evaluate(() => {
+        const ins = [...document.querySelectorAll('#control [data-dt-menu] input[type="date"]')];
+        return { n: ins.length, handlers: ins.filter((i) => i.hasAttribute('onfocus') || i.hasAttribute('autofocus')).length, xss: window.__xss };
+      });
+      expect(got.n === 2, `date fields: ${got.n}`);
+      expect(got.handlers === 0 && got.xss === undefined, 'the saved range was read as markup');
+    } finally {
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.demoTables.control.setState({ dates: { preset: '' } }));
+    }
+  });
   await check('sorting by a date column puts \' \', false and text after every date, both ways', async () => {
     const wrong = await page.evaluate(() => {
       const t = window.demoTables.control;
