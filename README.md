@@ -582,6 +582,18 @@ npm run bench      # times searching, sorting, selecting and paging 50,000 rows
 
 The smoke test needs Playwright and Chromium already installed (it calls `require('playwright')`).
 
+## Upgrading from 0.1
+
+Most 0.1 code keeps working. What changed underneath it:
+
+- `mountTable` returns the table's instance instead of a plain function. The instance is still a function that removes the table, so `const unmount = mountTable(…); unmount()` works as before. `mountTableTabs` likewise.
+- The search waits 120ms after a key before searching (`searchDelay`). Set `searchDelay: 0` for the old behaviour, in tests that type and check at once, say.
+- The table keeps each row's search text and sort order until the rows change. If you change rows in place outside an action, call `refresh()` (or give it new rows with `setRows`).
+- Types: `Value` takes `boolean`, `null`, `undefined` and `string[]` too; ids can be strings (`Id`); `rows` is optional (there's `source`); `Filter.options` can be a function; `card.sub` and `card.badges` are optional, are passed a second argument (`ctx`) and can return DOM nodes. Code that reads these types may need widening.
+- An action with `removes` now calls its `apply` first, if it has one (in 0.1 `apply` was ignored for those), and waits for it.
+- `html` returns a `String` object rather than a primitive string (so the table can tell it's already escaped): `String(x)` or a template literal turns it into text.
+- The stylesheet: no `!important`, lower specificity and a stronger reset (see [Overriding styles](#overriding-styles)). Overrides that fought the old `!important` rules can drop theirs. Inside the table, bare `button`, `a`, `li`, `p` and similar elements, including any in your own cells, no longer pick up the page's styles for those elements: give them a class. The folder tabs set their own line height (1.4) instead of taking the page's.
+
 ## Licence
 
 MIT. See [LICENSE](./LICENSE).

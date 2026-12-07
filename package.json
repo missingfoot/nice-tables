@@ -1,6 +1,6 @@
 {
   "name": "nice-tables",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One config-driven data table: search, filters, sorting, saved views, bulk actions and cards on narrow screens. Vanilla TypeScript, with an optional React wrapper.",
   "license": "MIT",
   "author": "James Sparkes",
