@@ -851,6 +851,69 @@ async function until(fn, ms = 3000) {
     });
     expect(got.nan === '' && got.inf === '' && got.tbc === '3', JSON.stringify(got));
   });
+  await check('hostile rows (no toString, revoked Proxies, throwing getters and hooks): mount, search, filter, sort, select, export, views and paging all work', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const logged = [];
+      const was = [console.error, console.warn];
+      console.error = (...a) => logged.push(String(a[0]));
+      console.warn = () => {};
+      let t, csv = '';
+      try {
+        const revoked = Proxy.revocable({}, {}); revoked.revoke();
+        const rows = Array.from({ length: 30 }, (_, i) => {
+          const r = { id: i + 1, name: `Row ${i + 1}`, obj: i % 3 === 0 ? Object.create(null) : i % 3 === 1 ? revoked.proxy : `text ${i}`,
+            at: i % 4 === 0 ? Object.create(null) : i % 4 === 1 ? revoked.proxy : i % 4 === 2 ? true : Date.UTC(2025, 0, i + 1), n: i };
+          // Every fifth row's tag can't be read at all
+          Object.defineProperty(r, 'tag', { enumerable: true, get() { if (i % 5 === 0) throw new Error('getter'); return i % 2 ? 'odd' : Object.create(null); } });
+          return r;
+        });
+        const boom = (r) => { if (r.n % 2) throw new Error('hook'); return `h${r.n}`; };
+        t = window.demoTables.mountTable(el, {
+          name: 'Hostile', noun: ['row', 'rows'], title: 'name', layout: 'rows', pageSize: 100, searchDelay: 0, rows,
+          columns: [{ key: 'name', label: 'Name' }, { key: 'obj', label: 'Obj' }, { key: 'tag', label: 'Tag', type: 'badge', format: (v) => { if (v === 'odd') throw new Error('format'); return String(v); } },
+            { key: 'at', label: 'At', type: 'date' },
+            { key: 'h', label: 'H', searchValue: boom, filterValue: boom, sortValue: (r) => { if (r.n % 3 === 0) throw new Error('sort'); return r.n; }, exportValue: boom }],
+          search: ['name', 'obj', 'tag', 'at', 'h'], filters: [{ key: 'tag', label: 'Tag', options: ['odd'] }], tone: {}, sort: { key: 'name', dir: 1 },
+          views: [{ name: 'All', filters: {} }], actions: [], card: {}, date: { key: 'at', label: 'At', today: Date.UTC(2025, 1, 1), earliest: Date.UTC(2024, 0, 1) },
+          onExport: (text) => { csv = text; },
+        });
+        const ids = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow);
+        const out = { mounted: ids().length };
+        t.setState({ search: 'row 1' }); out.search = ids().length;
+        t.setState({ search: 'h4' }); out.hook = ids().join();
+        t.setState({ search: 'true' }); out.trueSearch = ids().length;   // true in the date column shows a dash: not found
+        t.setState({ search: '', filters: { tag: { op: 'is', values: ['odd'] } } }); out.is = ids().length;
+        t.setState({ filters: { h: { op: 'has', text: 'h' } } }); out.has = ids().length;
+        t.setState({ filters: { obj: { op: 'has', text: 'text' } } }); out.obj = ids().length;
+        t.setState({ filters: {}, dates: { preset: 'custom', from: '2025-01-01', to: '2025-01-31' } }); out.dates = ids().length;
+        t.setState({ dates: { preset: '' } });
+        for (const key of ['name', 'obj', 'tag', 'at', 'h']) for (const dir of [1, -1]) { t.setState({ sort: [{ key, dir }] }); out[`sort ${key} ${dir}`] = ids().length; }
+        t.setState({ sort: [{ key: 'h', dir: 1 }] });
+        out.hSortLast = ids().slice(0, 3).join();
+        t.setSelection(rows.map((r) => r.id)); out.selected = t.getSelection().length;
+        el.querySelector('[data-dt-open="export"]').click();
+        el.querySelector('[data-dt-export="selected"]')?.click();
+        out.csvLines = csv.split('\r\n').length;
+        t.setViews([{ name: 'Odd', state: { filters: { tag: { op: 'is', values: ['odd'] } } } }]); out.views = t.getViews().length;
+        t.setState({ pageSize: 10 }); t.setState({ page: 2 }); out.page = ids().join();
+        t.setState({ layout: 'cards' }); out.cards = el.querySelectorAll('[data-dt-list] li, .dt-list li').length;
+        out.logged = logged.length;
+        return out;
+      } finally {
+        [console.error, console.warn] = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(errors.length === before, `uncaught: ${errors.slice(before).join(' | ')}`);
+    expect(got.mounted === 30 && got.search === 11 && got.hook === '5' && got.trueSearch === 0 && got.is === 12 && got.has === 15 && got.obj === 10 && got.dates === 7, JSON.stringify(got));
+    expect(Object.keys(got).filter((k) => k.startsWith('sort ')).every((k) => got[k] === 30), JSON.stringify(got));
+    // Sorted by h, whose sortValue throws for every third row: those go last, the rest in order
+    expect(got.hSortLast === '2,3,5', `h sort: ${got.hSortLast}`);
+    expect(got.selected === 30 && got.csvLines === 31 && got.views === 1 && got.page.split(',').length === 10 && got.cards > 0 && got.logged > 0, JSON.stringify(got));
+  });
   await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {
       const t = window.demoTables.control;

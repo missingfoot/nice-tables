@@ -151,7 +151,8 @@ check('patterns are always Gregorian: the month name too, in a locale with anoth
 check('a locale that won\'t give the Gregorian calendar: month names aren\'t kept, and the calendar goes in the locale\'s tag', () => {
   const Real = Intl.DateTimeFormat;
   const made = [];
-  // A stand-in that says it's Persian whatever it's asked, and writes each date differently
+  // A locale tag no other test uses, so nothing is cached for it before, and what the stub leaves in the caches
+  // can't reach another test. A stand-in that says it's Persian whatever it's asked, and writes each date differently
   function Stub(locale, options) {
     made.push(String(locale));
     const real = new Real(locale, options);
@@ -159,9 +160,9 @@ check('a locale that won\'t give the Gregorian calendar: month names aren\'t kep
   }
   Intl.DateTimeFormat = Stub;
   try {
-    const a = formatDate(Date.UTC(2025, 8, 3), 'MMMM', 'en-NZ'), b = formatDate(Date.UTC(2025, 8, 25), 'MMMM', 'en-NZ');
+    const a = formatDate(Date.UTC(2025, 8, 3), 'MMMM', 'en-NZ-x-stubtest'), b = formatDate(Date.UTC(2025, 8, 25), 'MMMM', 'en-NZ-x-stubtest');
     expect(a.endsWith('#3') && b.endsWith('#25'), `kept across dates: ${a}, ${b}`);
-    expect(made.includes('en-NZ-u-ca-gregory'), `locales asked for: ${made.join(', ')}`);
+    expect(made.includes('en-NZ-u-ca-gregory-x-stubtest'), `locales asked for: ${made.join(', ')}`);
   } finally { Intl.DateTimeFormat = Real; }
 });
 check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {

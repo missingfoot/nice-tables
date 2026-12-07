@@ -304,7 +304,7 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 
 Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address as browsers read it: without the spaces and control characters at either end, and without tabs and line breaks anywhere, so `java\tscript:` is refused too. Other spaces stay, so `My Doc:v2.pdf` is kept as a relative address.
 
-A renderer that throws doesn't break the table: its cell shows a dash, and the console names the column (once per column). The same goes for the card and avatar hooks, which show nothing (or initials) instead.
+A renderer that throws doesn't break the table: its cell shows a dash, and the console names the column (once per column). The same goes for the card and avatar hooks, which show nothing (or initials) instead, and for `searchValue`, `filterValue`, `sortValue` and `format`, which give nothing (a row whose `sortValue` throws sorts last). A row whose getter throws, or a value that can't be turned into text (an object with no `toString`, a revoked Proxy), reads as nothing in the search, filters and sort, and its cell shows a dash.
 
 ### Dates
 

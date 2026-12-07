@@ -25,7 +25,7 @@ A config-driven data table with no runtime dependencies: plain TypeScript (`moun
 
 - **Dates are numbers or Dates only:** milliseconds, or seconds with `unit: 'seconds'`. Text is never parsed as a date, because browsers and time zones read text differently. How a date looks is set per column with `dateFormat` (patterns, named presets, locale styles, `relative`). Export writes ISO 8601: YYYY-MM-DD at UTC midnight, the full form otherwise, for Dates in any column; an `exportValue` hook's result is written as given (return Dates from it for ISO).
 - **Styles look right on any page and can be overridden with plain rules.** That is why there's no `@layer` and no `!important`: unlayered host styles would beat layered rules. `demo/hostile.html` and its tests guard this.
-- **Server mode commits a page in one step:** the answer is fully validated, then swapped in and drawn. App errors in renderers or hooks show a dash and are logged once; they never break the table.
+- **Server mode commits a page in one step:** the answer is fully validated, then swapped in and drawn. App errors in renderers or hooks show a dash and are logged once; they never break the table. Row values are read through one guarded accessor (`read` in engine.ts), and app values are turned into text with `textOfValue`, which never throws.
 - **Menus check that their subject still exists before drawing,** and actions never run on zero rows.
 - **The table's look must not change by accident.** Compare screenshots before and after any CSS change.
 
@@ -39,5 +39,6 @@ A config-driven data table with no runtime dependencies: plain TypeScript (`moun
 ## Status
 
 - 0.2.0 is on `main` (13 review rounds). Known small issues are GitHub issues #1–#9; #1–#3 (crashes from odd values or throwing hooks) come first, in 0.2.1.
+- 0.2.1 (fixes for #1–#6) is on the local branch `fix-0.2.1`, not yet reviewed or pushed.
 - The package isn't published to npm yet; install from GitHub with `npm i github:missingfoot/nice-tables`.
 - After 0.2 merges, jamessparkes.com switches from its own copy of the table to this package, keeping only its site-specific extras.

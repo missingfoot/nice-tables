@@ -250,8 +250,14 @@ export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatO
 /** A value as text, for search, filters, cells and export: a Date as its ISO date rather than its long String(), an
  *  invalid one as nothing; lists joined with `join`; nothing as '' */
 export const textOfValue = (v: unknown, join = ' '): string => {
+  // Never throws: a value that can't be turned into text (an object with no toString, a revoked Proxy) is ''
+  try { return toText(v, join); } catch { return ''; }
+};
+// The same, but a value that can't be turned into text throws: the text cells use this, so their guard shows a dash
+// and the console names the column, as for any other app error
+const toText = (v: unknown, join = ' '): string => {
   if (v === null || v === undefined) return '';
-  if (Array.isArray(v)) return v.map((x) => textOfValue(x)).join(join);
+  if (Array.isArray(v)) return v.map((x) => toText(x)).join(join);
   if (isDate(v)) { const t = dateOf(v); return Number.isFinite(t) ? isoText(t) : ''; }
   return String(v);
 };
@@ -262,11 +268,11 @@ const dash = () => trust('<span class="dt-dim">–</span>');
 /** The built-in cells. Each returns a renderer, to use as a column's `render`; the column `type`s use them too */
 export const cells = {
   /** The value as text, through the column's `format` if it has one */
-  text: (): CellRenderer => (v, r, ctx) => trust(escape(ctx.column.format ? ctx.column.format(v, r) : textOfValue(v, ', '))),
+  text: (): CellRenderer => (v, r, ctx) => trust(escape(ctx.column.format ? ctx.column.format(v, r) : toText(v, ', '))),
 
   /** The value on a coloured pill, its colour from the config's `tone` */
   badge: (): CellRenderer => (v, _r, ctx) => {
-    const shown = textOfValue(v, ', ');
+    const shown = toText(v, ', ');
     return trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(shown))}">${escape(shown)}</span>`);
   },
 

@@ -1,8 +1,17 @@
 # Changelog
 
-## 0.2.0
+## 0.2.1
 
-Not yet released.
+### Fixed
+
+- A value with no `toString` (`Object.create(null)`) or a revoked Proxy in a search column no longer stops the table mounting: turning app values into text never throws (#1).
+- `searchValue`, `filterValue`, `sortValue` and `format` hooks are guarded like renderers: one that throws gives nothing (a `sortValue` that throws sorts the row last) and the console says so once (#2).
+- A row whose getter throws no longer breaks drawing: every read of a row's value on the way to the screen, the search, filters and sort is guarded, and counts as nothing (#3).
+- A date column's search and "contains" filters find text as it is and nothing else, so `true`, lists and dayjs objects (which the cell shows as a dash) aren't found (#4).
+- The date check only looks for milliseconds in columns of seconds, so it stops early elsewhere (#5).
+- The stubbed calendar unit test uses a locale tag of its own (#6).
+
+## 0.2.0
 
 ### Breaking
 

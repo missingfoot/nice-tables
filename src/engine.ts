@@ -349,7 +349,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
   const checkDates = () => {
     for (const key of dateKeys) {
-      const left = (['ms', 'not'] as const).filter((k) => !warnedDates.has(`${key}|${k}`));
+      // 'ms' is only looked for in a column of seconds
+      const left = (['ms', 'not'] as const).filter((k) => !warnedDates.has(`${key}|${k}`) && (k === 'not' || unitFor(key) === 'seconds'));
       if (!left.length) continue;
       // Up to 200 values, looking through at most 5,000 rows; nothing (null, undefined or '') doesn't count, but NaN
       // (a value that failed to convert) and an invalid Date do
@@ -621,9 +622,18 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       return fallback;
     }
   };
+  // Every read of an app's value on the way to the screen, the search, filters and sort goes through here: a row whose
+  // getter throws (a class, a Proxy) reads as nothing there, and the console says so, once per column
+  // Whether a value is a list; a revoked Proxy (which Array.isArray throws on) isn't
+  const isList = (v: unknown): v is unknown[] => { try { return Array.isArray(v); } catch { return false; } };
+  const read = (r: Row, key: string): Value => {
+    try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, undefined, 'nothing'); }
+  };
+  // The app's searchValue, filterValue, sortValue and format hooks, guarded like renderers
+  const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(`the ${name} hook for column "${c.key}"`, fn, fallback, 'nothing');
   const dashHtml = '<span class="dt-dim">–</span>';
   const show = (c: Column, r: Row) => {
-    const v = r[c.key];
+    const v = read(r, c.key);
     if ((c.empty !== undefined && v === c.empty) || (!c.render && (v === null || v === undefined))) return dashHtml;
     return guard(`the cell renderer for column "${c.key}"`, () => put(rendererOf(c)(v, r, ctxFor(c, 'row'))), dashHtml);
   };
@@ -636,7 +646,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
     if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
     const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
-    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateAt(r[dateKey], dateKey)) ? esc(shownDate(dateAt(r[dateKey], dateKey), dateKey)) : '';
+    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateAt(read(r, dateKey), dateKey)) ? esc(shownDate(dateAt(read(r, dateKey), dateKey), dateKey)) : '';
     return `
       <li${sel ? ` class="${sel.trim()}"` : ''}>
         ${box(r)}
@@ -684,14 +694,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // What a filter matches against: the column's filterValue, or the value (a list matches if any of it does)
   const filterOf = (r: Row, key: string): string[] => {
     const col = colOf(key);
-    const v = col?.filterValue ? col.filterValue(r) : r[key];
-    return Array.isArray(v) ? v.map((x) => textOfValue(x)) : [textOfValue(v)];
+    const v = col?.filterValue ? hooked(col, 'filterValue', () => col.filterValue!(r), '' as string | string[]) : read(r, key);
+    return isList(v) ? v.map((x) => textOfValue(x)) : [textOfValue(v)];
   };
   // 'contains' looks in the same text as the search: on a date column, the date as YYYY-MM-DD and as day and month
+  const formatted = (col: Column, r: Row) => textOfValue(hooked(col, 'format', () => col.format!(read(r, col.key), r), ''));
   const textOf = (r: Row, key: string) => {
     const col = colOf(key);
-    if (isDateCol(key) && !col?.filterValue) return `${dateWords(r[key], key)} ${col?.format ? col.format(r[key], r) : ''}`.toLowerCase();
-    return `${filterOf(r, key).join(' ')} ${col?.format && !col.filterValue ? col.format(r[key], r) : ''}`.toLowerCase();
+    if (isDateCol(key) && !col?.filterValue) return `${dateWords(read(r, key), key)} ${col?.format ? formatted(col, r) : ''}`.toLowerCase();
+    return `${filterOf(r, key).join(' ')} ${col?.format && !col.filterValue ? formatted(col, r) : ''}`.toLowerCase();
   };
   const matches = (r: Row, key: string, c: Cond) =>
     c.op === 'is' ? filterOf(r, key).some((v) => c.values.includes(v))
@@ -703,16 +714,25 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // a timestamp's digits); a value that isn't a date is its text
   const dateWords = (v: Value, key: string) => {
     const t = dateAt(v, key);
-    // A number that isn't a date (NaN, out of range) has nothing to find; text is found as it is
-    if (!Number.isFinite(t)) return typeof v === 'number' ? '' : valueText(v);
+    // Not a date: text is found as it is; anything else (NaN, true, a list, a dayjs object) has nothing to find, as
+    // the cell shows a dash for it
+    if (!Number.isFinite(t)) return typeof v === 'string' ? v : '';
     // A relative date ("yesterday") is found by its day and month too
     return `${isoText(t)} ${shownDate(t, key)}${colOf(key)?.dateFormat === 'relative' ? ` ${fmt(t)}` : ''}`;
   };
-  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : col?.type === 'date' || k === dateKey ? dateWords(r[k], k) : valueText(r[k]))).join(' ').toLowerCase();
+  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? textOfValue(hooked(col, 'searchValue', () => col.searchValue!(r), ''))
+    : col?.type === 'date' || k === dateKey ? dateWords(read(r, k), k) : valueText(read(r, k)))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
-  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : Object.prototype.toString.call(v) === '[object Date]' ? dateOf(v) : (v as string | number | null | undefined) ?? '');
+  // Other objects sort by their text, so the comparison never calls the app's code (or throws)
+  const sortable = (v: Value): string | number => {
+    if (typeof v === 'number' || typeof v === 'string') return v;
+    if (typeof v === 'boolean') return Number(v);
+    if (v === null || v === undefined) return '';
+    try { if (Object.prototype.toString.call(v) === '[object Date]') return dateOf(v); } catch { return ''; }
+    return textOfValue(v, ', ');
+  };
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
-  const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
+  const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (isList(v) && !v.length);
   const sortKey = (v: string | number) => (missing(v) ? null : v);
   // Dates: see dateOf (in cells.ts) for what counts as one
   const isDateCol = (key: string) => key === dateKey || colOf(key)?.type === 'date';
@@ -741,13 +761,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
-      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : isDateCol(key) ? dateSort(r[key], key) : sortKey(sortable(r[key]))) };
+      // A sortValue that throws, or gives something that isn't text or a number, is nothing to sort by: the row goes last
+      const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), null as unknown); return typeof x === 'string' || typeof x === 'number' ? sortKey(x) : null; };
+      return { dir, val: (r: Row) => { if (col?.sortValue) return own(r); const v = read(r, key); return missing(v) ? null : rank ? rank[textOfValue(v)] ?? 99 : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); } };
     });
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
     // No date is null, not 0: those rows go last
-    const dates = dateKey ? list.map((e) => dateSort(e.row[dateKey], dateKey)) : null;
+    const dates = dateKey ? list.map((e) => dateSort(read(e.row, dateKey), dateKey)) : null;
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
@@ -786,7 +808,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const r = e.row;
         // With dates chosen, a row without a date (or with one that isn't a number) is outside them
         // The bounds are the first and last days' starts, both days in: any time on the last day counts
-        if (dr && dateKey) { const d = dateAt(r[dateKey], dateKey); if (!(d >= dr[0] && d < dr[1] + day)) return false; }
+        if (dr && dateKey) { const d = dateAt(read(r, dateKey), dateKey); if (!(d >= dr[0] && d < dr[1] + day)) return false; }
         return conds.every(([k, c]) => matches(r, k, c));
       });
     }
