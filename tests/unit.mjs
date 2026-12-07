@@ -27,7 +27,7 @@ check('links refuse javascript:, data: and vbscript:, however they are disguised
   }
 });
 check('links keep web, mail, phone and same-site addresses', () => {
-  const good = ['https://example.com/a?b=1', 'http://example.com', 'mailto:someone@example.com', 'tel:+441234567890', '/a/b', '#top', './x', '../y', 'page?q=1'];
+  const good = ['https://example.com/a?b=1', 'http://example.com', 'mailto:someone@example.com', 'tel:+441234567890', '/a/b', '#top', './x', '../y', 'page?q=1', 'My Doc:v2.pdf'];
   for (const href of good) {
     const html = out(cells.link({ href: () => href, text: () => 'x' }), 'x');
     expect(html.includes('href="'), `dropped ${href}: ${html}`);

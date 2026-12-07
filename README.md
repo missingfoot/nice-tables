@@ -300,7 +300,7 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 | `cells.link({ href, text, newTab })` | A link. The value is the address and the text unless `href` and `text` say otherwise. Only web, mail, phone and same-site addresses become links. |
 | `cells.tags()` | A list (or a comma-separated string) as badges. |
 
-Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address with spaces and control characters taken out, as browsers read it, so `java\tscript:` is refused too.
+Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address as browsers read it: without the spaces and control characters at either end, and without tabs and line breaks anywhere, so `java\tscript:` is refused too. Other spaces stay, so `My Doc:v2.pdf` is kept as a relative address.
 
 ### Cards
 
