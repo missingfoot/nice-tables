@@ -292,13 +292,15 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 | `cells.badge()` | The value on a coloured pill (see `tone`). |
 | `cells.date(options?)` | A timestamp as a date, "27 Nov" by default; `options` are `Intl.DateTimeFormat` options (always UTC). |
 | `cells.number(options?)` | A number in the table's locale; `options` are `Intl.NumberFormat` options. |
-| `cells.currency(code = 'GBP', options?)` | Money, in whole units unless `options` say otherwise. |
+| `cells.currency(code = 'GBP', options?)` | Money, in whole units unless `options` give `minimumFractionDigits` or `maximumFractionDigits`. |
 | `cells.rating({ max = 5 })` | Stars for a number from 0 to `max`. |
 | `cells.progress({ max = 100, label = true })` | A bar filled to the value, with the percentage beside it. |
 | `cells.boolean()` | A tick for true, a faint dash for false. |
 | `cells.image({ ratio, size, shape, fit, src, alt })` | A picture, the value being its URL unless `src` says otherwise. See [Avatars and images](#avatars-and-images). |
 | `cells.link({ href, text, newTab })` | A link. The value is the address and the text unless `href` and `text` say otherwise. Only web, mail, phone and same-site addresses become links. |
 | `cells.tags()` | A list (or a comma-separated string) as badges. |
+
+Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address with spaces and control characters taken out, as browsers read it, so `java\tscript:` is refused too.
 
 ### Cards
 
@@ -576,7 +578,7 @@ npm install
 npm run dev        # the demo, with Vite
 npm run build      # dist/: ESM, type declarations and style.css
 npm run typecheck
-npm test           # type-check, build, build the demo and run the Playwright smoke test
+npm test           # type-check, build, unit tests (cells), build the demo and run the Playwright smoke test
 npm run bench      # times searching, sorting, selecting and paging 50,000 rows
 ```
 

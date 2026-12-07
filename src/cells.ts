@@ -77,8 +77,17 @@ export function ratioOf(r: string | number | undefined, fallback = 1): number {
   return w > 0 && h > 0 ? w / h : w > 0 && !h ? w : fallback;
 }
 
-/** Links only go to web, mail and phone addresses, or somewhere on the same site: never javascript: */
-const safeHref = (href: string) => (/^(https?:|mailto:|tel:|\/|#|\.)/i.test(href.trim()) || !/^[a-z][a-z0-9+.-]*:/i.test(href.trim()) ? href.trim() : '');
+/** Links only go to web, mail and phone addresses, or somewhere on the same site: never javascript: or data:.
+ *  Browsers ignore control characters and spaces at the start and tabs and line breaks anywhere ("java\tscript:"),
+ *  so the scheme is checked with all of those taken out */
+export const safeHref = (href: string): string => {
+  const bare = String(href ?? '').replace(/[\u0000-\u0020\u007f-\u009f]/g, '');
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(bare)?.[1].toLowerCase();
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme) ? String(href ?? '').trim() : '';
+};
+/** Nothing to show: no value, or an empty one. Number cells show a dash for it rather than 0 */
+const blank = (v: Value) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+const dash = () => trust('<span class="dt-dim">–</span>');
 
 /** The built-in cells. Each returns a renderer, to use as a column's `render`; the column `type`s use them too */
 export const cells = {
@@ -90,18 +99,24 @@ export const cells = {
 
   /** A date (a timestamp in milliseconds), like "27 Nov" (or `options` for Intl.DateTimeFormat; always UTC) */
   date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) =>
-    trust(typeof v === 'number' && isFinite(v) ? escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(v)) : escape(v)),
+    blank(v) ? dash() : trust(typeof v === 'number' && isFinite(v) ? escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(v)) : escape(v)),
 
   /** A number, in the table's locale (with Intl.NumberFormat `options`) */
   number: (options: Intl.NumberFormatOptions = {}): CellRenderer => (v, _r, ctx) =>
-    trust(isFinite(num(v)) ? escape(formatter<Intl.NumberFormat>('n', ctx.locale, options).format(num(v))) : escape(v)),
+    blank(v) ? dash() : trust(isFinite(num(v)) ? escape(formatter<Intl.NumberFormat>('n', ctx.locale, options).format(num(v))) : escape(v)),
 
-  /** An amount of money, like £1,200 (whole units unless `options` say otherwise) */
+  /** An amount of money, like £1,200 (whole units unless `options` give fraction digits) */
   currency: (currency = 'GBP', options: Intl.NumberFormatOptions = {}): CellRenderer =>
-    cells.number({ style: 'currency', currency, maximumFractionDigits: 0, ...options }),
+    cells.number({
+      style: 'currency',
+      currency,
+      ...(options.minimumFractionDigits === undefined && options.maximumFractionDigits === undefined ? { maximumFractionDigits: 0 } : {}),
+      ...options,
+    }),
 
   /** Stars for a number from 0 to `max` (default 5), rounded to the nearest whole star */
   rating: ({ max = 5 }: { max?: number } = {}): CellRenderer => (v, _r, ctx) => {
+    if (blank(v)) return dash();
     const n = Math.max(0, Math.min(max, Math.round(num(v) || 0)));
     const stars = Array.from({ length: max }, (_, i) => svg(starPath, i < n ? 'is-on' : ''));
     return trust(`<span class="dt-rating" role="img" aria-label="${escape(ctx.labels.outOf(n, max))}">${stars.join('')}</span>`);
@@ -109,6 +124,7 @@ export const cells = {
 
   /** A bar filled to the value, from 0 to 100, with the number beside it */
   progress: ({ max = 100, label = true }: { max?: number; label?: boolean } = {}): CellRenderer => (v) => {
+    if (blank(v)) return dash();
     const pct = Math.max(0, Math.min(100, (num(v) / max) * 100 || 0));
     return trust(`<span class="dt-meter"><span class="dt-meter-bar" role="img" aria-label="${Math.round(pct)}%"><span style="width:${pct}%"></span></span>${label ? `<span class="dt-meter-n" aria-hidden="true">${Math.round(pct)}%</span>` : ''}</span>`);
   },
