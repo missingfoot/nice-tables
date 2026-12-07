@@ -33,7 +33,7 @@
     "dev": "vite",
     "typecheck": "tsc --noEmit",
     "demo:build": "vite build",
-    "test": "npm run typecheck && npm run build && node tests/unit.mjs && npm run demo:build && node tests/smoke.cjs",
+    "test": "npm run typecheck && npm run build && node tests/unit.mjs && npm run demo:build && node tests/smoke.cjs && node tests/stress.cjs",
     "bench": "npm run demo:build && node tests/bench.cjs"
   },
   "peerDependencies": {

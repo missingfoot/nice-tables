@@ -583,11 +583,11 @@ npm install
 npm run dev        # the demo, with Vite
 npm run build      # dist/: ESM, type declarations and style.css
 npm run typecheck
-npm test           # type-check, build, unit tests (cells), build the demo and run the Playwright smoke test
+npm test           # type-check, build, unit tests (cells), build the demo, run the Playwright smoke test and the stress test
 npm run bench      # times searching, sorting, selecting and paging 50,000 rows
 ```
 
-The smoke test needs Playwright and Chromium already installed (it calls `require('playwright')`).
+The smoke and stress tests need Playwright and Chromium already installed (they call `require('playwright')`). The stress test runs random steps on the demo's tables (300 each for seeds 1 to 5) and checks what must always hold after each; to run one seed again, `node tests/stress.cjs <seed>`.
 
 ## Upgrading from 0.1
 
