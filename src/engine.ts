@@ -287,15 +287,27 @@ export const icon = {
   width: svg('<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>'),
 };
 
+/** A row's id, read once, and its key (the id as text); null when the row isn't an object or its id can't be read
+ *  or turned into text */
+function idOf(r: unknown): { id: unknown; key: string } | null {
+  try {
+    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) return null;
+    const id = (r as Row).id;
+    return { id, key: String(id) };
+  } catch { return null; }
+}
 /** A row's key: its id as text, or null when the row isn't an object or its id can't be turned into text */
-export function rowKey(r: unknown): string | null {
-  try { return r !== null && (typeof r === 'object' || typeof r === 'function') ? String((r as Row).id) : null; } catch { return null; }
+export function rowKey(r: unknown): string | null { return idOf(r)?.key ?? null; }
+
+/** How long a list of rows is, or null if it isn't an array (or its length can't be read): the one rule for rows */
+function lengthOf(list: unknown): number | null {
+  try { return Array.isArray(list) ? list.length : null; } catch { return null; }
 }
 
 /** How many of these rows a table shows: those with a key (see rowKey). Nothing is copied */
 export function countRows(list: Row[]): number {
-  let n = 0, len = 0;
-  try { len = Number(list.length) || 0; } catch { return 0; }   // not a list, or one whose length can't be read
+  let n = 0;
+  const len = lengthOf(list) ?? 0;
   for (let i = 0; i < len; i++) { let r: unknown; try { r = list[i]; } catch { continue; } if (rowKey(r) !== null) n++; }
   return n;
 }
@@ -341,9 +353,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A renderer (or card hook) that throws doesn't break the table: its cell shows a dash, and the console says so, once
   // per column
   const threw = new Set<string>();
-  const guard = <T,>(what: string, fn: () => T, fallback: T, instead = 'a dash'): T => {
+  // what can be a function, so the label is only made when something throws
+  const guard = <T,>(label: string | (() => string), fn: () => T, fallback: T, instead = 'a dash'): T => {
     try { return fn(); } catch (err) {
-      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; showing ${instead} instead (said once)`, err); }
+      const what = typeof label === 'function' ? label() : label;
+      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; ${/^giving /.test(instead) ? instead : `showing ${instead}`} instead (said once)`, err); }
       return fallback;
     }
   };
@@ -422,28 +436,36 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let warnedNoId = false;
   let warnedNotList = false;
   // keys: a server page's keys, worked out when its answer was checked, so a row is never read differently here
+  // Server mode: the keys of the page on show, as its answer was checked. After an action (before the page comes again)
+  // a row keeps its key while its id is still a string or finite number, and isn't drawn once it isn't
+  let pageKeys: string[] = [];
   const reindex = (keys?: string[]) => {
+    if (keys) pageKeys = keys;
     keyFor = new Map();
     byKey = new Map();
     live = [];
     let left = 0;
     let noId = 0;
     let twice: string | undefined;
-    let n = 0;
-    let list = true;
-    try { n = rows.length; list = typeof n === 'number' && n >= 0; } catch { list = false; }
-    if (!list) {
-      n = 0;
-      if (!warnedNotList) { warnedNotList = true; console.warn('nice-tables: rows must be an array (see README: Rows)'); }
-    }
-    for (let i = 0; i < n; i++) {
+    const length = lengthOf(rows);
+    if (length === null && !warnedNotList) { warnedNotList = true; console.warn('nice-tables: rows must be an array (see README: Rows)'); }
+    for (let i = 0, n = length ?? 0; i < n; i++) {
       let r: Row | undefined;
       try { r = rows[i]; } catch { left++; continue; }
-      const k = keys ? keys[i] : rowKey(r);
-      if (k === null || k === undefined) { left++; continue; }
-      // A row with no id is kept, with the key "undefined", as in 0.2.0, but it says so
-      if (!keys) { try { if (r!.id === undefined) noId++; } catch { /* its key was read a moment ago */ } }
-      if (twice === undefined && byKey.has(k)) twice = k;
+      let k: string | null;
+      if (keys) k = keys[i];   // a server page as its answer was checked: its ids aren't read again
+      else if (source) {
+        const got = idOf(r), id = got?.id;
+        k = got && (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) ? pageKeys[i] ?? got.key : null;
+        if (k === null) continue;   // until the page comes again
+      } else {
+        const got = idOf(r);
+        if (!got) { left++; continue; }
+        k = got.key;
+        // A row with no id is kept, with the key "undefined", as in 0.2.0, but it says so (and isn't a shared id)
+        if (got.id === undefined) noId++;
+        else if (twice === undefined && byKey.has(k)) twice = k;
+      }
       keyFor.set(r!, k);
       byKey.set(k, r!);
       live.push(r!);
@@ -607,7 +629,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const selRow = (k: string) => byKey.get(k) ?? selected.get(k)!;
   const selectedRows = () => [...selected.keys()].filter((k) => !unseen.has(k)).map(selRow);
   // Each selected row's id as the app gave it, even null or undefined (or its key, if the id can't be read now)
-  const selectedIds = () => [...selected].map(([k, r]) => { const v = read(r, 'id', unreadable); return v === unreadable ? k : v as Id; });
+  const selectedIds = () => [...selected].map(([k, r]) => guard('reading a selected row\'s id', () => r.id, k as Id, 'giving its key'));
   const unselect = (k: string) => { selected.delete(k); unseen.delete(k); };
   const clearSel = () => { selected.clear(); unseen.clear(); };
   // Server mode: rows an action took away, until the next page comes (the page on show still has them meanwhile)
@@ -644,7 +666,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
 
   // Only the config's own keys: 'constructor' or 'toString' isn't a tone
-  const toneOf = (v: string) => (Object.hasOwn(tone, v) ? tone[v] ?? 'grey' : 'grey');
+  // A value's tone: a string from the tone map, else grey (so 'constructor' or 'toString', which find built-ins, are grey)
+  const toneOf = (v: string) => {
+    let t: unknown;
+    try { t = tone !== null && typeof tone === 'object' ? (tone as Record<string, unknown>)[v] : undefined; } catch { t = undefined; }
+    return typeof t === 'string' ? t : 'grey';
+  };
   const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
@@ -706,12 +733,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return fn;
   };
   // The app's searchValue, filterValue, sortValue and format hooks, guarded like renderers
-  const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(`the ${name} hook for column "${c.key}"`, fn, fallback, 'nothing');
+  const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(() => `the ${name} hook for column "${c.key}"`, fn, fallback, 'nothing');
   const dashHtml = '<span class="dt-dim">–</span>';
   const show = (c: Column, r: Row) => {
     const v = read(r, c.key);
     if ((c.empty !== undefined && v === c.empty) || (!c.render && (v === null || v === undefined))) return dashHtml;
-    return guard(`the cell renderer for column "${c.key}"`, () => put(rendererOf(c)(v, r, ctxFor(c, 'row'))), dashHtml);
+    return guard(() => `the cell renderer for column "${c.key}"`, () => put(rendererOf(c)(v, r, ctxFor(c, 'row'))), dashHtml);
   };
   const cell = (r: Row, c: Column) =>
     c.key === title ? `<span class="dt-name">${box(r)}${avatar(r)}<span>${c.render ? show(c, r) : esc(nameOf(r))}</span></span>` : show(c, r);
@@ -721,7 +748,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const sel = isPicked(r) ? ' is-selected' : '';
     const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
     if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
-    const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
+    // All of it in the guard, so a result that can't be drawn (no toString, a revoked Proxy) shows nothing
+    const badges = hook('badges', () => { const b = config.card.badges?.(r, cx) ?? []; return Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(textOfValue(x)))).join('') : put(b); }, '');
     const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateAt(read(r, dateKey), dateKey)) ? esc(shownDate(dateAt(read(r, dateKey), dateKey), dateKey)) : '';
     return `
       <li${sel ? ` class="${sel.trim()}"` : ''}>
@@ -730,7 +758,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         <div class="dt-list-top"><span class="dt-list-name">${esc(nameOf(r))}</span><span class="dt-list-date">${corner}</span></div>
         ${rowButton(r)}
         <div class="dt-list-sub">${hook('sub', () => text(config.card.sub?.(r, cx)), '')}</div>
-        <div class="dt-list-badges">${Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(textOfValue(x)))).join('') : put(b)}</div>
+        <div class="dt-list-badges">${badges}</div>
       </li>`;
   };
 
@@ -889,13 +917,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     if (!sortCache.keys().next().value?.startsWith(`${dataVersion}|`)) sortCache = new Map();
     // Each sort level breaks the ties of the one before; then the newest first (or by id)
     const levels = state.sort.map(({ key, dir }) => {
-      const rank = config.rank && Object.hasOwn(config.rank, key) ? config.rank[key] : undefined;
+      // Only a plain object is a rank (so a column keyed 'valueOf' isn't ranked by a built-in)
+      let rank: Record<string, number> | undefined;
+      try { const all = config.rank, x = all !== null && typeof all === 'object' ? all[key] : undefined; rank = x !== null && typeof x === 'object' ? x : undefined; } catch { rank = undefined; }
       const col = colOf(key);
       // A sortValue that throws is nothing to sort by: the row goes last. Whatever it gives is used as in 0.2.0
       const failed = {};
       const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), failed as string | number); return x === failed ? null : sortKey(x); };
       // A rank is looked up by the value's text (String, as in 0.2.0), among the rank's own keys only
-      const ranked = (v: Value) => { let k: string; try { k = String(v); } catch { return null; } return Object.hasOwn(rank!, k) ? rank![k] ?? 99 : 99; };
+      const ranked = (v: Value) => { let n: unknown; try { n = rank![String(v)]; } catch { return null; } return typeof n === 'number' ? n : 99; };
       return { dir, val: (r: Row) => comparable(col?.sortValue ? own(r) : (() => { const v = read(r, key); return missing(v) ? null : rank ? ranked(v) : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); })()) };
     });
     const list = allEntries();
@@ -1158,9 +1188,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         // left behind: it was never shown
         const removed = new Set(ids);
         const kept: Row[] = [];
-        let n = 0;
-        try { n = Number(rows.length) || 0; } catch { /* nothing to copy */ }
-        for (let i = 0; i < n; i++) {
+        for (let i = 0, n = lengthOf(rows) ?? 0; i < n; i++) {
           let r: Row;
           try { if (!(i in rows)) continue; r = rows[i]; } catch { continue; }
           const k = keyOf(r) ?? rowKey(r);
@@ -1170,11 +1198,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         reindex();
       }
     }
-    // A done hook that throws: a plain message instead (the actionDone label, or if that throws too, 'Done'), and the
+    // A done hook that throws: a plain message instead (the actionDone label, else the default one, else the count), and the
     // table carries on whatever happens to the message
     try {
       const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'a plain message')
-        ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, 'Done', "'Done'");
+        ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, null, 'the default message')
+        ?? guard('the default actionDone message', () => `${defaultLabels.actionDone!(a.label, who)}`, who, 'the count');
       say(said);
     } finally {
       if (source && (a.apply || a.removes)) load(true);

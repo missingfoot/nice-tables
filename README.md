@@ -191,7 +191,7 @@ type Id = string | number;
 type Row = { id: Id } & Record<string, Value>;
 ```
 
-Each row needs a unique `id`, a string or a number. Ids are compared as strings, so `7` and `"7"` are the same row. Rows that share an id, and rows with no id, get a warning in the console, once each time rows are given (at mount and in `setRows`); a row with no id is still shown, with the id `undefined`. `rows` must be an array: anything else shows an empty table, with a warning. A row that isn't an object, or whose `id` can't be turned into text (an object with no `toString`, a getter that throws), isn't shown, searched, sorted, selected or exported, and the console says how many were left out, once each time rows are given. The table checks each time it indexes the rows (at mount, `setRows`, `refresh()` and after an action), and never copies your list: `getRows()` returns the list you gave, so you can push to it and call `refresh()`. One exception: a `removes` action makes a new list without the rows it took away (rows the table has no key for stay in it), so after one, read the list back with `getRows()` or give your own with `setRows`. A tab's count leaves those rows out. A row's id is read once each time the rows are indexed: change an id in place, then call `refresh()`. In server mode such a row fails the page instead (see [Server mode](#server-mode)). Dates are timestamps in milliseconds or `Date`s (see [Dates](#dates)).
+Each row needs a unique `id`, a string or a number: see [Rows](#rows) for the rules.
 
 | Key | Type | What it does |
 | --- | --- | --- |
@@ -225,6 +225,12 @@ Each row needs a unique `id`, a string or a number. Ids are compared as strings,
 | `pageSizes` | `number[]` | Page sizes to choose from in the pages menu (the "Page 1 of 3" button), like `[25, 50, 100]`. Left out, there's no choice. |
 | `locale` | `string` | The locale for dates (and the number and currency cells). Default `'en-GB'`. |
 | `labels` | `Partial<Labels>` | Any of the table's words, to reword or translate them. See [Words and languages](#words-and-languages). |
+
+### Rows
+
+Each row needs a unique `id`, a string or a number. Ids are compared as strings, so `7` and `"7"` are the same row. Rows that share an id, and rows with no id, get a warning in the console, once each time rows are given (at mount and in `setRows`); a row with no id is still shown, with the id `undefined`. `rows` must be an array: anything else shows an empty table, with a warning. A row that isn't an object, or whose `id` can't be turned into text (an object with no `toString`, a getter that throws), isn't shown, searched, sorted, selected or exported, and the console says how many were left out, once each time rows are given. The table checks each time it indexes the rows (at mount, `setRows`, `refresh()` and after an action), and never copies your list: `getRows()` returns the list you gave, so you can push to it and call `refresh()`. One exception: a `removes` action makes a new list without the rows it took away (rows the table has no key for stay in it), so after one, read the list back with `getRows()` or give your own with `setRows`. A tab's count leaves those rows out. A row's id is read once each time the rows are indexed: change an id in place, then call `refresh()`. In server mode such a row fails the page instead (see [Server mode](#server-mode)).
+
+Dates in rows are timestamps in milliseconds or `Date`s (see [Dates](#dates)).
 
 ### Column
 
