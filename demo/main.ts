@@ -1,10 +1,10 @@
 // The demo: one table, the same data behind folder tabs, and the React wrappers, with a light / dark switch
 import '../src/tables.css';
-import { mountTable, mountTableTabs, type TableTab } from '../src/index';
+import { mountTable, mountTableTabs, type Action, type Row, type TableTab } from '../src/index';
 import books from './data/books';
 import projects from './data/projects';
 import referrals from './data/referrals';
-import serverReferrals, { answer, server } from './data/server';
+import serverReferrals, { answer, server, through } from './data/server';
 import tasks from './data/tasks';
 import { mountReact } from './react-demo';
 
@@ -15,7 +15,7 @@ const tabs: TableTab[] = [
   { name: 'Tasks', load: async () => tasks() },
 ];
 
-mountTable(document.getElementById('single')!, referrals());
+const single = mountTable(document.getElementById('single')!, referrals());
 mountTableTabs(document.getElementById('tabs')!, { label: 'Data in the table below', tabs });
 
 // Control from the app: the instance's methods, its events, and saved views kept in localStorage
@@ -27,23 +27,29 @@ const show = () => { readout.textContent = [said.state, said.selection, said.cli
 const base = referrals();
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 let booked = 0;   // how many times Mark booked has run
+// For the tests: how long the control table's actions take, and how many rows each apply was given
+const timing = { booked: 400, letter: 200 };
+const applied: { table: string; action: string; rows: number }[] = [];
+const counted = (table: string, actions: Action[]): Action[] => actions.map((a) => (a.apply
+  ? { ...a, apply: (picked: Row[], option?: string) => { applied.push({ table, action: a.id, rows: picked.length }); return a.apply!(picked, option); } }
+  : a));
 const control = mountTable(document.getElementById('control')!, {
   ...base,
   // A filter with no column of its own: the area each referral comes from
   rows: base.rows!.map((r, i) => ({ ...r, area: i % 2 ? 'South' : 'North' })),
   filters: [...base.filters, { key: 'area', label: 'Area', options: ['North', 'South'] }],
   initialViews: kept ?? undefined,
-  actions: [
+  actions: counted('control', [
     ...base.actions.filter((a) => a.id !== 'booked'),
     {
       id: 'booked', label: 'Mark booked', icon: 'done',
       // As if saving to a server first: the table waits, then redraws
-      apply: async (picked) => { booked++; await wait(400); picked.forEach((x) => (x.status = 'Booked')); },
+      apply: async (picked) => { booked++; await wait(timing.booked); await through('actions'); picked.forEach((x) => (x.status = 'Booked')); },
       done: () => 'marked as booked',
       disabled: (x) => x.status === 'Booked',
     },
-    { id: 'letter', label: 'Send letter', icon: 'export', apply: async () => { await wait(200); throw new Error('The demo letter service is always down'); }, done: () => 'sent a letter' },
-  ],
+    { id: 'letter', label: 'Send letter', icon: 'export', apply: async () => { await wait(timing.letter); await through('actions'); throw new Error('The demo letter service is always down'); }, done: () => 'sent a letter' },
+  ]),
   onStateChange: (s) => {
     const filters = Object.entries(s.filters).filter(([, c]) => c.values.length || c.text).map(([k, c]) => `${k} ${c.op} ${c.values.join('/') || c.text}`);
     said.state = `state: view "${s.view}", page ${s.page + 1}, search "${s.search}", sort ${s.sort.map((x) => `${x.key} ${x.dir === 1 ? 'up' : 'down'}`).join(', ')}${filters.length ? `, ${filters.join(', ')}` : ''}`;
@@ -75,8 +81,10 @@ server.onLog = (line) => {
   serverOut.textContent = `${server.asked} queries, ${server.aborted} cancelled\n${serverLog.slice(0, 4).join('\n')}`;
 };
 const serverSelections: { ids: unknown[]; rows: unknown[] }[] = [];   // what onSelectionChange said (for the smoke test)
+const serverConfig = serverReferrals();
 const serverTable = mountTable(document.getElementById('server')!, {
-  ...serverReferrals(),
+  ...serverConfig,
+  actions: counted('server', serverConfig.actions ?? []),
   onSelectionChange: (ids, rows) => { serverSelections.push({ ids, rows: rows.map((r) => r.id) }); },
   onExport: (csv, rows, request) => {
     if (request.query) server.onLog(`export ${request.which}: the server would export ${answer(request.query).length} rows`);
@@ -84,7 +92,7 @@ const serverTable = mountTable(document.getElementById('server')!, {
   },
 });
 // The instances, to try in the browser's console (and for the smoke test)
-Object.assign(window, { demoTables: { control, server: serverTable, source: server, booked: () => booked, serverSelections } });
+Object.assign(window, { demoTables: { single, control, server: serverTable, source: server, booked: () => booked, serverSelections, timing, applied } });
 document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
   server.fail = (e.target as HTMLInputElement).checked;
 });

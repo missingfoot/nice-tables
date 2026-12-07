@@ -16,18 +16,42 @@ export const server = {
   malformed: false,
   /** The first row of each answer has a value that throws when drawn (for the tests: a bug in the app, not the source) */
   throwing: false,
-  /** How long Mark booked takes, in ms */
+  /** The first row of each answer is null (for the tests: a source with a bug) */
+  nullRow: false,
+  /** How long Mark booked and Archive take, in ms */
   bookTime: 300,
+  /** How long an answer takes, in ms; null for 250–600ms, like a network */
+  delay: null as number | null,
   /** Queries asked, and how many of them the table gave up on (aborted) because a newer one came along */
   asked: 0,
   aborted: 0,
   onLog: (_line: string) => {},
+  /** Holds back answers (or the actions' work) until released, so a test decides what finishes first */
+  hold(which: Gate) {
+    if (gates[which]) return;
+    let release!: () => void;
+    gates[which] = { open: new Promise<void>((done) => (release = done)), release };
+  },
+  release(which: Gate) { const g = gates[which]; gates[which] = null; g?.release(); },
 };
+type Gate = 'answers' | 'actions';
+const gates: Record<Gate, { open: Promise<void>; release: () => void } | null> = { answers: null, actions: null };
 
 const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
 });
+// Waits while the gate is held (or until the query is given up on)
+export async function through(which: Gate, signal?: AbortSignal) {
+  while (gates[which]) {
+    const open = gates[which]!.open;
+    await new Promise<void>((resolve, reject) => {
+      open.then(resolve);
+      signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      if (signal?.aborted) reject(new DOMException('Aborted', 'AbortError'));
+    });
+  }
+}
 
 // What the server does with a query: the same rules as the table's own, written out here as a server would
 export function answer(q: Omit<TableQuery, 'signal' | 'page' | 'pageSize'>): Row[] {
@@ -62,13 +86,15 @@ export function answer(q: Omit<TableQuery, 'signal' | 'page' | 'pageSize'>): Row
 async function source(q: TableQuery): Promise<TablePage> {
   const n = ++server.asked;
   q.signal.addEventListener('abort', () => { server.aborted++; server.onLog(`#${n} aborted (a newer query replaced it)`); }, { once: true });
-  await wait(250 + Math.random() * 350, q.signal);
+  await wait(server.delay ?? 250 + Math.random() * 350, q.signal);
+  await through('answers', q.signal);
   if (server.fail) throw new Error('The demo server is down (as asked)');
   if (server.malformed) return undefined as unknown as TablePage;
   const all = answer(q);
   server.onLog(`#${n} page ${q.page + 1}, ${q.pageSize} a page: ${all.length} match${q.search ? `, search "${q.search}"` : ''}`);
   // Copies, as they'd arrive over the network
   const rows = all.slice(q.page * q.pageSize, (q.page + 1) * q.pageSize).map((r) => ({ ...r }));
+  if (server.nullRow) (rows as unknown[])[0] = null;
   if (server.throwing && rows[0]) rows[0].doctor = { toString: () => { throw new Error('A demo value that throws when drawn (as asked)'); } } as unknown as string;
   return { rows, total: all.length };
 }
@@ -110,6 +136,7 @@ export default function serverReferrals(): TableConfig {
         // The server changes its rows; the table asks for the page again afterwards
         apply: async (rows) => {
           await wait(server.bookTime);
+          await through('actions');
           const ids = new Set(rows.map((r) => r.id));
           for (const r of data()) if (ids.has(r.id)) r.status = 'Booked';
         },
@@ -117,7 +144,8 @@ export default function serverReferrals(): TableConfig {
       {
         id: 'archive', label: 'Archive', icon: 'archive', removes: true, done: () => 'archived',
         apply: async (rows) => {
-          await wait(300);
+          await wait(server.bookTime);
+          await through('actions');
           const ids = new Set(rows.map((r) => r.id));
           db = data().filter((r) => !ids.has(r.id));
         },

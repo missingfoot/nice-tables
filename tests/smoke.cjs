@@ -45,6 +45,12 @@ async function until(fn, ms = 3000) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(base);
+  // The demo server's gates: hold back its answers ('answers') or the actions' work ('actions') until released, so a
+  // test decides what finishes first instead of racing the clock
+  const hold = (which) => page.evaluate((w) => window.demoTables.source.hold(w), which);
+  const release = (which) => page.evaluate((w) => window.demoTables.source.release(w), which);
+  const held = async (which, fn) => { await hold(which); try { return await fn(); } finally { await release(which); } };
+  const errorsSince = (n) => errors.slice(n);
 
   const single = page.locator('#single .dt');
   const rows = (t) => t.locator('[data-dt-body] tr');
@@ -74,7 +80,8 @@ async function until(fn, ms = 3000) {
     const box = single.locator('[data-dt-search]');
     const after = async (q) => {
       await box.fill(q);
-      await page.waitForTimeout(250);   // past the search's pause
+      // Past the search's pause: the table's state has the search
+      await page.waitForFunction((q) => window.demoTables.single.getState().search === q, q);
       return range(single).textContent();
     };
     const direct = {};
@@ -234,8 +241,10 @@ async function until(fn, ms = 3000) {
     const tr = ctl.locator('[data-dt-body] tr').filter({ hasNotText: 'Booked' }).first();
     const name = await tr.locator('.dt-name > span:last-child').textContent();
     await tr.locator('[data-dt-row]').click();
-    await ctl.locator('[data-dt-menu] [data-dt-do="booked"]').click();
-    expect(await ctl.getAttribute('aria-busy') === 'true', 'not busy while waiting');
+    await held('actions', async () => {
+      await ctl.locator('[data-dt-menu] [data-dt-do="booked"]').click();
+      expect(await ctl.getAttribute('aria-busy') === 'true', 'not busy while waiting');
+    });
     await page.waitForFunction(() => !document.querySelector('#control .dt').hasAttribute('aria-busy'));
     expect((await ctl.locator('.dt-toast').textContent()) === `${name} marked as booked`, `toast ${await ctl.locator('.dt-toast').textContent()}`);
     const row = ctl.locator('[data-dt-body] tr', { hasText: name }).first();
@@ -266,13 +275,15 @@ async function until(fn, ms = 3000) {
     const before = await page.evaluate(() => window.demoTables.booked());
     await ctl.locator('[data-dt-body] [data-dt-select]').nth(3).check();
     const btn = ctl.locator('[data-dt-bulk-do="booked"]');
-    await btn.dblclick();
-    await page.waitForFunction(() => document.querySelector('#control [data-dt-bulk-do="booked"]')?.disabled === true, null, { timeout: 1000 }).catch(() => {});
-    const offMeanwhile = await btn.evaluate((b) => b.disabled).catch(() => false);
-    // The row's own menu, opened again while it runs, has the action off too
-    await ctl.locator('[data-dt-body] [data-dt-row]').nth(3).click();
-    const rowItemOff = await page.locator('#control [data-dt-menu] [data-dt-do="booked"]').evaluate((b) => b.disabled);
-    await page.keyboard.press('Escape');
+    const [offMeanwhile, rowItemOff] = await held('actions', async () => {
+      await btn.dblclick();
+      const off = await btn.evaluate((b) => b.disabled);
+      // The row's own menu, opened again while it runs, has the action off too
+      await ctl.locator('[data-dt-body] [data-dt-row]').nth(3).click();
+      const itemOff = await page.locator('#control [data-dt-menu] [data-dt-do="booked"]').evaluate((b) => b.disabled);
+      await page.keyboard.press('Escape');
+      return [off, itemOff];
+    });
     await page.waitForFunction(() => !document.querySelector('#control .dt').hasAttribute('aria-busy'), null, { timeout: 3000 });
     const after = await page.evaluate(() => window.demoTables.booked());
     expect(after - before === 1, `apply ran ${after - before} times`);
@@ -284,10 +295,12 @@ async function until(fn, ms = 3000) {
   await check('a row menu opened while an action runs has its items back on when it ends', async () => {
     await button('reset').click();
     await ctl.locator('[data-dt-body] [data-dt-select]').nth(6).check();
-    await ctl.locator('[data-dt-bulk-do="booked"]').click();
-    await ctl.locator('[data-dt-body] [data-dt-row]').nth(2).click();
     const item = page.locator('#control [data-dt-menu] [data-dt-do="letter"]');
-    const during = await item.evaluate((b) => b.disabled);
+    const during = await held('actions', async () => {
+      await ctl.locator('[data-dt-bulk-do="booked"]').click();
+      await ctl.locator('[data-dt-body] [data-dt-row]').nth(2).click();
+      return item.evaluate((b) => b.disabled);
+    });
     await page.waitForFunction(() => !document.querySelector('#control [data-dt-bulk-do="letter"]')?.disabled, null, { timeout: 3000 });
     const open = await item.count();
     const after = open ? await item.evaluate((b) => b.disabled) : null;
@@ -398,6 +411,25 @@ async function until(fn, ms = 3000) {
     await button('reset').click();
     expect(!wrong.length, `rows without a date not last in: ${wrong.join(', ')}`);
   });
+  await check('an action ends after its row menu\'s row has gone: the menu closes, the action finishes', async () => {
+    const before = errors.length;
+    await button('reset').click();
+    await ctl.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    const name = await ctl.locator('[data-dt-body] .dt-name > span:last-child').nth(0).textContent();
+    await held('actions', async () => {
+      await ctl.locator('[data-dt-bulk-do="booked"]').click();
+      await ctl.locator('[data-dt-body] [data-dt-row]').nth(2).click();
+      await page.evaluate(() => { const t = window.demoTables.control; const rs = t.getRows(); window.__keep = rs; t.setRows(rs.filter((r) => r !== rs[2])); });
+    });
+    try {
+      await page.waitForFunction(() => !document.querySelector('#control .dt').hasAttribute('aria-busy'));
+      expect(errorsSince(before).length === 0, `errors: ${errorsSince(before).join(' | ')}`);
+      expect(await ctl.locator('.dt-toast').textContent() === `${name} marked as booked`, `toast ${await ctl.locator('.dt-toast').textContent()}`);
+      await page.waitForFunction(() => document.querySelector('#control [data-dt-menu]').hidden, null, { timeout: 3000 });
+    } finally {
+      await page.evaluate(() => { window.demoTables.control.setRows(window.__keep); window.demoTables.control.clearSelection(); });
+    }
+  });
   await check('dates chosen: rows without a date (or with one that isn\'t a number) are left out', async () => {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
@@ -503,13 +535,14 @@ async function until(fn, ms = 3000) {
   await check('a page loads with a loading state and no change of size', async () => {
     const before = await srv.boundingBox();
     const firstName = await srv.locator('[data-dt-body] .dt-name > span:last-child').first().textContent();
-    await srv.locator('[data-dt-page="next"]').click();
-    expect(await srv.getAttribute('data-loading') !== null, 'no loading state');
-    expect(await srv.getAttribute('aria-busy') === 'true', 'not aria-busy');
-    // The old rows stay (dimmed) while it loads, so nothing jumps
-    expect(await rows(srv).count() === 25, 'rows went away while loading');
-    await page.waitForTimeout(400);
-    const during = await srv.boundingBox();
+    const during = await held('answers', async () => {
+      await srv.locator('[data-dt-page="next"]').click();
+      expect(await srv.getAttribute('data-loading') !== null, 'no loading state');
+      expect(await srv.getAttribute('aria-busy') === 'true', 'not aria-busy');
+      // The old rows stay (dimmed) while it loads, so nothing jumps
+      expect(await rows(srv).count() === 25, 'rows went away while loading');
+      return srv.boundingBox();
+    });
     await settled();
     const after = await srv.boundingBox();
     expect(before.height === during.height && during.height === after.height, `height ${before.height}, ${during.height}, ${after.height}`);
@@ -522,15 +555,17 @@ async function until(fn, ms = 3000) {
     const was = await asked();
     const cancelled = async () => Number((await srvOut.textContent()).match(/(\d+) cancelled/)?.[1] ?? 0);
     const c0 = await cancelled();
-    // Three clicks, quicker than the server answers: the first two are given up on
-    for (let i = 0; i < 3; i++) await srv.locator('[data-dt-page="next"]').click();
+    // Three clicks while the server holds its answers: the first two are given up on
+    await held('answers', async () => { for (let i = 0; i < 3; i++) await srv.locator('[data-dt-page="next"]').click(); });
     await settled();
     expect(await range(srv).textContent() === '101–125 of 50000', `range ${await range(srv).textContent()}`);
     expect(await cancelled() - c0 === 2, `${await cancelled() - c0} cancelled, not 2`);
-    // Typing a letter at a time, faster than the pause (250ms): one query, for the whole word
+    // Typing a letter at a time, all within the pause (one task, no gaps): one query, for the whole word
     const before = await asked();
-    for (const q of ['l', 'la', 'lau', 'laur']) { await srv.locator('[data-dt-search]').fill(q); await page.waitForTimeout(60); }
-    await page.waitForTimeout(350);
+    await srv.locator('[data-dt-search]').evaluate((box) => {
+      for (const q of ['l', 'la', 'lau', 'laur']) { box.value = q; box.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    await page.waitForFunction(() => window.demoTables.server.getState().search === 'laur');
     await settled();
     expect(await asked() - before === 1, `${await asked() - before} queries for one search`);
     const text = await srv.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.textContent.toLowerCase()));
@@ -602,34 +637,37 @@ async function until(fn, ms = 3000) {
     expect(await srv.locator('[data-dt-bulk]').isHidden(), 'removed rows still selected');
   });
   await check('aria-busy stays on while an action or a load is under way, whichever ends first', async () => {
+    const busyNow = () => srv.evaluate((t) => t.getAttribute('aria-busy') === 'true');
+    const acting = () => srv.evaluate((t) => !!t.querySelector('[data-dt-bulk-do="book"]')?.disabled);
+    const found = [];
+    // The load ends while the action runs
     await srv.locator('[data-dt-body] [data-dt-select]').nth(0).check();
-    const gaps = await page.evaluate(async () => {
-      const t = document.querySelector('#server .dt');
-      const out = [];
-      let watching = true;
-      (function tick() {
-        if (!watching) return;
-        const acting = !!t.querySelector('[data-dt-bulk-do="book"]')?.disabled;
-        const loading = t.hasAttribute('data-loading');
-        if ((acting || loading) && !t.hasAttribute('aria-busy')) out.push(acting ? 'action' : 'load');
-        setTimeout(tick, 5);
-      })();
-      // The action takes longer than the load, so the load ends while it runs
-      window.demoTables.source.bookTime = 1200;
-      try {
-        t.querySelector('[data-dt-bulk-do="book"]').click();
-        await new Promise((r) => setTimeout(r, 20));
-        window.demoTables.server.setState({ page: 1 });   // a load while the action runs
-        await new Promise((r) => setTimeout(r, 2200));
-      } finally {
-        watching = false;
-        window.demoTables.source.bookTime = 300;
-      }
-      return [...new Set(out)];
+    await held('actions', async () => {
+      await held('answers', async () => {
+        await srv.locator('[data-dt-bulk-do="book"]').click();
+        await page.evaluate(() => window.demoTables.server.setState({ page: 1 }));
+      });
+      await settled();
+      if (!(await acting())) found.push('the action ended too soon');
+      if (!(await busyNow())) found.push('no aria-busy while the action runs, after the load ended');
     });
-    await page.evaluate(() => { window.demoTables.server.clearSelection(); window.demoTables.server.setState({ page: 0 }); });
     await settled();
-    expect(!gaps.length, `no aria-busy while under way: ${gaps.join(', ')}`);
+    await page.waitForFunction(() => !document.querySelector('#server .dt').hasAttribute('aria-busy'));
+    // The action ends while a load is under way
+    await srv.locator('[data-dt-body] [data-dt-select]').nth(1).check();
+    await held('answers', async () => {
+      await held('actions', async () => {
+        await srv.locator('[data-dt-bulk-do="book"]').click();
+        await page.evaluate(() => window.demoTables.server.setState({ page: 0 }));
+      });
+      await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do="book"]')?.disabled);
+      if (!(await srv.evaluate((t) => t.hasAttribute('data-loading')))) found.push('the load ended too soon');
+      if (!(await busyNow())) found.push('no aria-busy while a load is under way, after the action ended');
+    });
+    await settled();
+    await page.evaluate(() => window.demoTables.server.clearSelection());
+    expect(!(await busyNow()), 'aria-busy after both ended');
+    expect(!found.length, found.join('; '));
   });
   await check('setSelection in server mode keeps ids that aren\'t on the page', async () => {
     const got = await page.evaluate(() => {
@@ -680,9 +718,11 @@ async function until(fn, ms = 3000) {
     expect(await rows(srv).count() === 25, 'rows did not come back');
   });
   await check('while the next page loads, the range still describes the rows on show', async () => {
-    await srv.locator('[data-dt-page="next"]').click();
-    const during = await srv.evaluate((t) => ({ loading: t.hasAttribute('data-loading'), range: t.querySelector('[data-dt-range]').textContent }));
-    expect(during.loading, 'already loaded (the test needs the pause)');
+    const during = await held('answers', async () => {
+      await srv.locator('[data-dt-page="next"]').click();
+      return srv.evaluate((t) => ({ loading: t.hasAttribute('data-loading'), range: t.querySelector('[data-dt-range]').textContent }));
+    });
+    expect(during.loading, 'not loading');
     expect(during.range === '26–50 of 49998', `range while loading: ${during.range}`);
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '51–75 of 49998', null, { timeout: 5000 });
   });
@@ -707,15 +747,71 @@ async function until(fn, ms = 3000) {
     try {
       await page.evaluate(() => { window.demoTables.source.throwing = true; });
       await srv.locator('[data-dt-page="next"]').click();
-      await until(() => errors.slice(before).some((e) => e.includes('A demo value that throws')), 5000);
-      await page.waitForTimeout(100);
+      await settled();
+      const said = errorsSince(before);
+      expect(said.some((e) => e.includes('nice-tables: a cell renderer threw (column "doctor")') && e.includes('A demo value that throws')), `errors: ${said.join(' | ')}`);
       expect(await srv.locator('[data-dt-retry]').count() === 0, 'the table offers Try again, as if the source had failed');
-      expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
+      // The page on show is the new one, whole: its rows, range and label agree
+      const got = await srv.evaluate((t) => ({
+        dom: [...t.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow),
+        rows: window.demoTables.server.getRows().map((r) => String(r.id)),
+        range: t.querySelector('[data-dt-range]').textContent,
+        label: t.querySelector('[data-dt-page-label]').textContent,
+        dash: t.querySelector('[data-dt-body] tr').textContent.includes('–'),
+      }));
+      expect(got.dom.join() === got.rows.join(), 'rows on show are not the page the table has');
+      expect(got.range === '101–125 of 49998' && got.label === 'Page 5 of 2000', `range ${got.range}, label ${got.label}`);
+      expect(got.dash, 'the cell that threw doesn\'t show a dash');
+      // Ticking a row works, and the selection holds rows
+      await srv.locator('[data-dt-body] [data-dt-select]').nth(3).check();
+      const sel = await page.evaluate(() => window.demoTables.server.getSelection());
+      expect(sel.length === 1 && sel[0] === Number(got.rows[3]), `selection ${JSON.stringify(sel)}`);
+      await page.evaluate(() => window.demoTables.server.clearSelection());
     } finally {
       await page.evaluate(() => { window.demoTables.source.throwing = false; });
     }
     await srv.locator('[data-dt-page="next"]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '126–150 of 49998', null, { timeout: 5000 });
+  });
+  await check('a row that isn\'t an object with an id fails the page with Try again, and nothing uncaught', async () => {
+    const before = errorsSince(0).length;
+    try {
+      await page.evaluate(() => { window.demoTables.source.nullRow = true; });
+      await srv.locator('[data-dt-page="next"]').click();
+      await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+      const said = errorsSince(before);
+      expect(said.some((e) => e.includes('each row from the source must be an object with an id')), `errors: ${said.join(' | ')}`);
+      expect(!said.some((e) => /Cannot read properties/.test(e)), `uncaught: ${said.join(' | ')}`);
+    } finally {
+      await page.evaluate(() => { window.demoTables.source.nullRow = false; });
+    }
+    await srv.locator('[data-dt-retry]').click();
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '151–175 of 49998', null, { timeout: 5000 });
+  });
+  await check('Archive with the row\'s menu open: the menu closes, and nothing runs on no rows', async () => {
+    const id0 = await page.evaluate(() => String(window.demoTables.server.getRows()[0].id));
+    const applied = () => page.evaluate(() => window.demoTables.applied.length);
+    const a0 = await applied();
+    await srv.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    await held('answers', async () => {
+      await held('actions', async () => {
+        await srv.locator('[data-dt-bulk-do="archive"]').click();
+        await srv.locator('[data-dt-body] [data-dt-row]').nth(0).click();
+      });
+      // Archived, and the page not back yet: its row is still on show, but its menu has closed
+      await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do="book"]'));
+      const open = await page.locator('#server [data-dt-menu] [data-dt-do="book"]').count();
+      const shown = await srv.locator(`[data-dt-row="${id0}"]`).count();
+      expect(shown === 1, 'the row went before the page came');
+      if (open) {
+        // Still fading out: a click on it does nothing
+        await page.locator('#server [data-dt-menu] [data-dt-do="book"]').click({ force: true }).catch(() => {});
+      }
+    });
+    await settled();
+    const log = await page.evaluate((n) => window.demoTables.applied.slice(n), a0);
+    expect(log.length === 1 && log[0].action === 'archive' && log[0].rows === 1, `applied: ${JSON.stringify(log)}`);
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-menu]').hidden, null, { timeout: 3000 });
   });
   await check('the range never runs ahead of the rows on show (page size changes, a page past the end)', async () => {
     const seen = await page.evaluate(async () => {
@@ -727,20 +823,25 @@ async function until(fn, ms = 3000) {
       const settled = () => new Promise((done) => { const tick = () => (document.querySelector('#server .dt').hasAttribute('data-loading') ? setTimeout(tick, 30) : done()); setTimeout(tick, 30); });
       t.setState({ pageSize: 100 });
       await settled();
-      // A search with far fewer matches: page 6 is past its end, so the table goes to its last page and asks again
-      t.setState({ search: t.getRows()[0].name });
+      const bigger = el.textContent;
+      // A search with far fewer matches, staying on page 6: past its end, so the table goes to its last page and asks
+      // again (two queries for one change)
+      const asked = window.demoTables.source.asked;
+      t.setState({ search: t.getRows()[0].name, page: 5 });
       await settled();
-      await settled();
+      const twice = window.demoTables.source.asked - asked === 2;
       const found = el.textContent;
       watch.disconnect();
       t.setState({ search: '', page: 0, pageSize: 25 });
       await settled();
-      return { texts: texts.map((x) => x.replace(/,/g, '')), found: found.replace(/,/g, '') };
+      return { texts: texts.map((x) => x.replace(/,/g, '')), found: found.replace(/,/g, ''), twice, bigger: bigger.replace(/,/g, '') };
     });
+    expect(seen.twice, 'the page past the end wasn\'t reached');
     // Only the range of the rows on show, at each moment: the old page, the bigger page, then the search's
-    const ok = new Set(['126–150 of 49998', '501–600 of 49998', seen.found]);
+    const total = seen.texts[0].match(/of (\d+)$/)[1];
+    const ok = new Set([seen.texts[0], seen.bigger, seen.found]);
     const bad = seen.texts.filter((x) => /\d/.test(x) && !ok.has(x));
-    expect(seen.texts.includes('501–600 of 49998') && /^1–\d+ of \d+$/.test(seen.found), `ranges: ${seen.texts.join(' | ')}`);
+    expect(new RegExp(`^\\d+01–\\d+00 of ${total}$`).test(seen.bigger) && /^\d+–(\d+) of \1$/.test(seen.found), `ranges: ${seen.texts.join(' | ')}`);
     expect(!bad.length, `ranges that don't match the rows on show: ${bad.join(' | ')}`);
   });
 
@@ -1055,7 +1156,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws') && !e.includes('each row from the source must be'));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 

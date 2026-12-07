@@ -149,7 +149,7 @@ table.setState({ filters: { urgency: ['Critical', 'High'] }, sort: { key: 'recei
 table.setSelection([1, 2, 3]);
 ```
 
-The events come after the table has redrawn, only when something they report has changed, and not for the first draw. They fire for changes made with the methods too. `onRowClick` is for the mouse: give each row a link or an action as well, so keyboard users can open it.
+The events come after the table has redrawn, only when something they report has changed, and not for the first draw. They fire for changes made with the methods too. An error thrown in a handler goes to the console, and the table carries on. `onRowClick` is for the mouse: give each row a link or an action as well, so keyboard users can open it.
 
 Saved views (`SavedView`, `{ name, state }`) hold everything in the state but the page. `onViewsChange` hands you all of them after All whenever one is added, saved, renamed or deleted; pass them back as `initialViews` and they replace the `views` presets (which are where a table with nothing kept starts). A kept view's state can be partial: what's missing comes from the table's defaults, and columns that no longer exist are dropped.
 
@@ -206,7 +206,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `source` | `(query: TableQuery) => Promise<TablePage>` | Server mode: fetches one page at a time. Give this or `rows`. See [Server mode](#server-mode). |
 | `columns` | `Column[]` | The columns, in order. See below. |
 | `filters` | `Filter[]` | Columns with a list of values to pick from. Any column can still be filtered by text. |
-| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Optional. |
+| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Its values are timestamps in milliseconds: rows without one (or with one that isn't a number) are left out while dates are chosen, and sort last. Optional. |
 | `tone` | `Record<string, string>` | Badge and dot colours by value: `blue`, `green`, `yellow`, `orange`, `red`, `purple` or `grey` (the default). |
 | `rank` | `Record<string, Record<string, number>>` | Sort orders for columns that aren't alphabetical, like urgency: `{ urgency: { Critical: 0, High: 1, Standard: 2 } }`. Optional. |
 | `search` | `string[]` | Which columns the search box looks in. |
@@ -302,6 +302,8 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 
 Number, money, stars, progress and date cells show a dash for a missing or empty value (`null`, `undefined`, `''`), not 0. Links check the address as browsers read it: without the spaces and control characters at either end, and without tabs and line breaks anywhere, so `java\tscript:` is refused too. Other spaces stay, so `My Doc:v2.pdf` is kept as a relative address.
 
+A renderer that throws doesn't break the table: its cell shows a dash, and the console names the column (once per column).
+
 ### Cards
 
 On narrow screens (or when picked in the View menu) each row is a card: the checkbox, the avatar, the name and something top right, a second line, badges, and the ⋯ menu.
@@ -367,6 +369,8 @@ For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, a
 | `apply` | `(rows: Row[], option?: string) => void \| Promise<void>` | Changes the rows (change them in place). It can return a promise: the table waits (marked busy), then redraws; if it fails, the table says "Couldn't finish …" and changes nothing. While it runs, the action buttons are off and a second click does nothing, so `apply` runs once. For `removes` it's optional, and the rows go once it's done. Optional. |
 | `done` | `(option?: string) => string` | The past tense for the confirmation, like "assigned to Team Beta". The message starts with the row's name or the number of rows. |
 | `disabled` | `(r: Row) => boolean` | Greyed out in a row's menu when it would do nothing. Optional. |
+
+A row's menu closes if its row goes (the app's `setRows`, a new page, or an action that takes it away), and an action never runs on no rows.
 
 Actions change the table's own copy of the data. To save changes elsewhere, do it in `apply`: for example, send them to your server and return the promise.
 
@@ -542,7 +546,7 @@ How it behaves:
 - While a page loads, the rows on show stay, dimmed after a moment, and a thin bar runs along the top of the footer. The table keeps its height, so nothing jumps, and the range ("1–25 of 500") stays that of the rows on show until the new page arrives.
 - A new query aborts the one before (pass `query.signal` to `fetch`), and a late answer to an old query is ignored.
 - The search waits 250ms after the last key before asking (`searchDelay`).
-- If the source throws or rejects, the table says it couldn't load the rows and offers Try again. An answer that isn't `{ rows: Row[], total: number }` counts as a failure too, with an error in the console saying what came back.
+- If the source throws or rejects, the table says it couldn't load the rows and offers Try again. An answer that isn't `{ rows: Row[], total: number }`, or with a row that isn't an object with an `id` (a string or number), counts as a failure too, with an error in the console saying what came back.
 - The pager counts pages from `total`. If a page comes back past the end (after rows were removed, say), the table asks for the last page instead.
 - The selection is kept across pages and queries. "Select all" in the header selects the page on show.
 - Rows selected with `setSelection` that aren't on the page stay selected. Until their page arrives, an action gets them as `{ id }` only, and `onSelectionChange` has their ids in `ids` but not in `rows` (`rows` holds the rows the table has loaded). When their page arrives, `onSelectionChange` fires again with them in `rows`.
