@@ -167,17 +167,27 @@ const tokens: Record<string, (d: Date, locale: string) => string> = {
   ss: (d) => pad(d.getUTCSeconds()),
   A: (d) => (d.getUTCHours() < 12 ? 'AM' : 'PM'),
 };
+// A month name beside a day, as the locale writes it there: Polish "3 września", not the "wrzesień" of a month on its
+// own. Where the locale gives a number there (Finnish short months), the name on its own is used instead
+const monthBesideDay = (d: Date, locale: string, month: 'long' | 'short') => {
+  const part = formatter<Intl.DateTimeFormat>('d', locale, { day: 'numeric', month, timeZone: 'UTC' }).formatToParts(d).find((p) => p.type === 'month')?.value;
+  return part && !/^\d+$/.test(part) ? part : named(d, locale, { month });
+};
 // The longest token first, so MMMM isn't read as MM twice; [anything] is literal
 const tokenRe = /\[([^\]]*)\]|YYYY|YY|Q|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|ss|A/g;
+// The tokens in a pattern (not what's in brackets)
+const tokensIn = (pattern: string) => [...pattern.matchAll(tokenRe)].filter((m) => m[1] === undefined).map((m) => m[0]);
 const patterns = new Map<string, (string | ((d: Date, locale: string) => string))[]>();
 const compile = (pattern: string) => {
   let parts = patterns.get(pattern);
   if (parts) return parts;
   parts = [];
   let at = 0;
+  const withDay = tokensIn(pattern).some((t) => t === 'D' || t === 'DD');
   for (const m of pattern.matchAll(tokenRe)) {
     if (m.index! > at) parts.push(pattern.slice(at, m.index));
-    parts.push(m[1] !== undefined ? m[1] : tokens[m[0]]);
+    const month = withDay && (m[0] === 'MMMM' ? 'long' : m[0] === 'MMM' ? 'short' : '');
+    parts.push(m[1] !== undefined ? m[1] : month ? (d: Date, l: string) => monthBesideDay(d, l, month) : tokens[m[0]]);
     at = m.index! + m[0].length;
   }
   if (at < pattern.length) parts.push(pattern.slice(at));
@@ -188,19 +198,35 @@ const relatives = new Map<string, Intl.RelativeTimeFormat>();
 const relative = (t: number, today: number, locale: string) => {
   let f = relatives.get(locale);
   if (!f) relatives.set(locale, (f = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })));
+  // Whole UTC days apart, then weeks, months of 30 days, and years from 12 months on (rounded on the size, so -10 and
+  // 10 days are both a week)
   const days = Math.floor(t / 864e5) - Math.floor(today / 864e5);
-  const n = Math.abs(days);
+  const n = Math.abs(days), sign = days < 0 ? -1 : 1;
   if (n < 7) return f.format(days, 'day');
-  if (n < 30) return f.format(Math.round(days / 7), 'week');
-  if (n < 365) return f.format(Math.round(days / 30), 'month');
-  return f.format(Math.round(days / 365), 'year');
+  if (n < 30) return f.format(sign * Math.round(n / 7), 'week');
+  const months = Math.round(n / 30);
+  if (months < 12) return f.format(sign * months, 'month');
+  return f.format(sign * Math.max(1, Math.round(n / 365)), 'year');
+};
+const patternOf = (format: string): string => (Object.prototype.hasOwnProperty.call(dateFormats, format) ? dateFormats[format as keyof typeof dateFormats] : format);
+/** Whether a format shows the day, month and year (the date filter's chip needs all three): a locale style, or a
+ *  pattern with D or DD, a month and YYYY or YY */
+export const showsWholeDate = (format: unknown): boolean => {
+  if (typeof format !== 'string') return false;
+  if (format === 'short' || format === 'medium' || format === 'long' || format === 'full') return true;
+  if (format === 'relative') return false;
+  const ts = tokensIn(patternOf(format));
+  const has = (...names: string[]) => ts.some((t) => names.includes(t));
+  return has('D', 'DD') && has('M', 'MM', 'MMM', 'MMMM') && has('YYYY', 'YY');
 };
 /** A timestamp as text: in a DateFormat (see dateFormats), with Intl options, or like "2 Dec" with neither. Always UTC */
 export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatOptions, locale = 'en-GB', today?: number): string => {
-  if (format === undefined || typeof format === 'object') return named(new Date(t), locale, format ?? { day: 'numeric', month: 'short' });
+  if (!Number.isFinite(t)) return '';
+  // Anything that isn't a format or options (a number, a function, null) is the default
+  if (typeof format !== 'string') return named(new Date(t), locale, format !== null && typeof format === 'object' ? format : { day: 'numeric', month: 'short' });
   if (format === 'short' || format === 'medium' || format === 'long' || format === 'full') return named(new Date(t), locale, { dateStyle: format as 'short' });
   if (format === 'relative') return relative(t, today ?? Date.now(), locale);
-  const pattern: string = Object.prototype.hasOwnProperty.call(dateFormats, format) ? dateFormats[format as keyof typeof dateFormats] : format;
+  const pattern = patternOf(format);
   const d = new Date(t);
   let out = '';
   for (const p of compile(pattern)) out += typeof p === 'string' ? p : p(d, locale);
@@ -226,19 +252,19 @@ export const cells = {
   /** The value on a coloured pill, its colour from the config's `tone` */
   badge: (): CellRenderer => (v, _r, ctx) => {
     const shown = textOfValue(v, ', ');
-    return trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(v === null || v === undefined ? String(v) : shown))}">${escape(shown)}</span>`);
+    return trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(shown))}">${escape(shown)}</span>`);
   },
 
   /** A date (see dateOf: a timestamp, in the column's `unit`, or a Date), like "27 Nov" by default, or in a
    *  DateFormat (a name from dateFormats, a style or a pattern) or with Intl.DateTimeFormat options; without either,
-   *  in the column's `dateFormat`. Always UTC. Text that isn't a date is shown as it is */
+   *  in the column's `dateFormat`. Always UTC. A string that isn't a date is shown as it is; anything else, a dash */
   date: (format?: DateFormat | Intl.DateTimeFormatOptions): CellRenderer => (v, _r, ctx) => {
-    if (blank(v)) return dash();
+    // A value that throws when looked at (a revoked Proxy) is no date
+    try { if (blank(v)) return dash(); } catch { return dash(); }
     const d = dateOf(v, ctx.column.unit);
     if (Number.isFinite(d)) return trust(escape(formatDate(d, format ?? ctx.column.dateFormat, ctx.locale, ctx.today)));
-    // A number that isn't a timestamp, or an invalid Date: nothing. Anything else ('TBC', an ISO string) as text
-    if (typeof v === 'number' || Object.prototype.toString.call(v) === '[object Date]') return dash();
-    return trust(escape(textOfValue(v)));
+    // Text ('TBC', an ISO string) as it is; anything else that isn't a date (an invalid Date, an object) as nothing
+    return typeof v === 'string' ? trust(escape(v)) : dash();
   },
 
   /** A number, in the table's locale (with Intl.NumberFormat `options`) */

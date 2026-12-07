@@ -633,6 +633,63 @@ async function until(fn, ms = 3000) {
     expect(got.corner === '23.10.1989', `corner: ${got.corner}`);
     expect(got.csv.includes('1989-10-23') && got.csv.includes('1989-12-02') && !got.csv.includes('625104000') && !got.csv.includes('23.10.1989'), `csv: ${got.csv}`);
   });
+  await check('the date chip shows whole dates whatever the format; export writes the date column (typed or not) as YYYY-MM-DD[ HH:mm:ss]', async () => {
+    const got = await page.evaluate(() => {
+      const run = (dateFormat) => {
+        const el = document.createElement('div');
+        document.body.append(el);
+        let csv = '';
+        const t = window.demoTables.mountTable(el, {
+          name: 'Chip', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', dateFormat }],
+          rows: [{ id: 1, name: 'Ada', at: Date.UTC(1989, 9, 23) }, { id: 2, name: 'Bo', at: Date.UTC(1989, 9, 24, 14, 5, 9) }],
+          search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+          date: { key: 'at', label: 'At', today: Date.UTC(1990, 0, 1), earliest: Date.UTC(1980, 0, 1) },
+          onExport: (text) => { csv = text; },
+        });
+        try {
+          t.setState({ dates: { preset: 'custom', from: '1989-10-23', to: '1989-10-30' } });
+          const chip = el.querySelector('[data-dt-chip="at"] .dt-chip-value')?.textContent ?? '';
+          t.setState({ dates: { preset: '' } });
+          el.querySelector('[data-dt-open="export"]').click();
+          el.querySelector('[data-dt-export="view"]')?.click();
+          return { chip, csv };
+        } finally { t.destroy(); el.remove(); }
+      };
+      return { time: run('time'), monthYear: run('monthYear'), ukLong: run('ukLong'), medium: run('medium'), none: run(undefined) };
+    });
+    expect(got.time.chip === '23 Oct 1989 – 30 Oct 1989', `time: ${got.time.chip}`);
+    expect(got.monthYear.chip === '23 Oct 1989 – 30 Oct 1989', `monthYear: ${got.monthYear.chip}`);
+    expect(got.ukLong.chip === '23 October 1989 – 30 October 1989', `ukLong: ${got.ukLong.chip}`);
+    expect(got.medium.chip === '23 Oct 1989 – 30 Oct 1989', `medium: ${got.medium.chip}`);
+    expect(got.none.chip === '23 Oct – 30 Oct', `default: ${got.none.chip}`);
+    expect(got.time.csv.includes('Ada,1989-10-23\r\n') && got.time.csv.includes('Bo,1989-10-24 14:05:09'), `csv: ${JSON.stringify(got.time.csv)}`);
+  });
+  await check('a date column holding text or objects warns once per column, not on every change', async () => {
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const warnings = [];
+      const was = console.warn;
+      console.warn = (...a) => warnings.push(a.join(' '));
+      try {
+        const rows = [{ id: 1, name: 'Ada', at: '2025-03-01', due: { valueOf: () => 0 } }, { id: 2, name: 'Bo', at: Date.UTC(2025, 2, 1), due: new Date(0) }];
+        const t = window.demoTables.mountTable(el, {
+          name: 'Warn', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At' }, { key: 'due', label: 'Due', type: 'date' }, { key: 'note', label: 'Note' }],
+          rows, search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+          date: { key: 'at', label: 'At', today: Date.UTC(2026, 0, 1), earliest: Date.UTC(2020, 0, 1) },
+        });
+        t.setRows(rows.map((r) => ({ ...r })));
+        t.setState({ search: 'a' });
+        t.destroy(); el.remove();
+        return warnings;
+      } finally { console.warn = was; }
+    });
+    const at = got.filter((w) => w.includes('column "at" has text, not dates')), due = got.filter((w) => w.includes('column "due"'));
+    expect(at.length === 1 && due.length === 1 && got.length === 2, JSON.stringify(got));
+    expect(at[0] === 'nice-tables: column "at" has text, not dates; store a timestamp or a Date (see README: Dates)', at[0]);
+  });
   await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {
       const t = window.demoTables.control;

@@ -4,7 +4,7 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { dateOf, formatDate, isoText, type DateFormat, type DateUnit, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { dateOf, formatDate, isoText, showsWholeDate, type DateFormat, type DateUnit, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
@@ -257,6 +257,8 @@ export type TableInstance = {
 const day = 86400000;
 const esc = (s: Value) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 // A day as YYYY-MM-DD (up to the T, so years past 9999 keep their whole date)
+// A date for the CSV: YYYY-MM-DD at UTC midnight, else YYYY-MM-DD HH:mm:ss (UTC)
+const exportDate = (t: number) => formatDate(t, ((t % day) + day) % day === 0 ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss');
 const iso = (t: number) => { const s = new Date(t).toISOString(); return s.slice(0, s.indexOf('T')); };
 const parse = (s: string) => (s ? Date.parse(`${s}T00:00:00Z`) : NaN);
 const copy = <T,>(s: T): T => JSON.parse(JSON.stringify(s));
@@ -309,9 +311,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // column's unit if the column doesn't say
   const unitOf = (key: string): DateUnit | undefined => colOf(key)?.unit ?? (key === dateKey ? config.date?.unit : undefined);
   const dateAt = (v: unknown, key: string) => dateOf(v, unitOf(key));
+  // A dateFormat that throws (bad Intl options) reads as the default rather than breaking the search, card or chip
   const shownDate = (t: number, key: string) => {
     const f = colOf(key)?.dateFormat;
-    return f === undefined ? fmt(t) : formatDate(t, f, locale, config.date?.today);
+    try { return f === undefined ? fmt(t) : formatDate(t, f, locale, config.date?.today); } catch { return fmt(t); }
+  };
+  // The date filter's chip shows whole dates: the column's dateFormat if it has a day, month and year, the default
+  // ("2 Dec") if it has none, and otherwise 'D MMM YYYY'
+  const chipDate = (t: number) => {
+    const f = dateKey ? colOf(dateKey)?.dateFormat : undefined;
+    if (f === undefined) return fmt(t);
+    try { return formatDate(t, showsWholeDate(f) ? f : 'D MMM YYYY', locale); } catch { return fmt(t); }
   };
   const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="${esc(L.clearSearch)}">${icon.x}</button>`;
   // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
@@ -319,7 +329,21 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let byKey = new Map<string, Row>();
   // Bumped whenever the rows change, so what's worked out from them (search text, sort order, results) is redone
   let dataVersion = 0;
-  const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; };
+  // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column
+  const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])].filter(Boolean);
+  const warned = new Set<string>();
+  const notDate = (v: unknown) => (typeof v === 'string' && v !== '') || (v !== null && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Date]');
+  const checkDates = () => {
+    for (const key of dateKeys) {
+      if (warned.has(key)) continue;
+      try {
+        if (!rows.some((r) => notDate(r[key]))) continue;
+      } catch { continue; }
+      warned.add(key);
+      console.warn(`nice-tables: column "${key}" has text, not dates; store a timestamp or a Date (see README: Dates)`);
+    }
+  };
+  const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; checkDates(); };
   reindex();
 
   // Date presets, as [start, end] days, both included
@@ -608,7 +632,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function dateLabel(d: Dates) {
     if (d.preset !== 'custom') return presets.find((p) => p.id === d.preset)?.label ?? '';
     const a = parse(d.from), b = parse(d.to);
-    const f = (t: number) => shownDate(t, dateKey);
+    const f = chipDate;
     if (!isNaN(a) && !isNaN(b)) return `${f(a)} – ${f(b)}`;
     return !isNaN(a) ? L.fromDate(f(a)) : L.untilDate(f(b));
   }
@@ -1344,7 +1368,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), rows.length)}`;
   }
 
-  // The CSV: the columns on show, in their order, with dates as YYYY-MM-DD and values as stored
+  // The CSV: the columns on show, in their order, with dates as YYYY-MM-DD (YYYY-MM-DD HH:mm:ss with a time) and values as stored
   function toCsv(out: Row[]) {
     const cols = visible();
     const field = (v: Value) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
@@ -1352,8 +1376,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const value = (c: Column, r: Row): string | number => {
       const v = r[c.key];
       if (c.exportValue) return c.exportValue(r);
-      // Dates as ISO, whatever their dateFormat: spreadsheets read that as a date in every locale
-      if (c.type === 'date' && Number.isFinite(dateAt(v, c.key))) return isoText(dateAt(v, c.key));
+      // Dates as YYYY-MM-DD, or YYYY-MM-DD HH:mm:ss with a time, whatever their dateFormat: spreadsheets read those as
+      // dates (and date-times) in every locale
+      if (isDateCol(c.key) && Number.isFinite(dateAt(v, c.key))) return exportDate(dateAt(v, c.key));
       return typeof v === 'number' ? v : textOfValue(v, '; ');
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');

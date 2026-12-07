@@ -1,7 +1,8 @@
 // Unit tests for the parts that don't need a browser: the built-in cells. Runs on the built package (dist), with
 // `npm test` (after the build). Plain Node, no test framework
 import vm from 'node:vm';
-import { cells, dateFormats, dateOf, defaultLabels, formatDate } from '../dist/index.js';
+import * as pkg from '../dist/index.js';
+const { cells, dateFormats, dateOf, defaultLabels, formatDate } = pkg;
 
 const results = [];
 function check(name, fn) {
@@ -128,6 +129,35 @@ check('cells.date takes a pattern, a name or Intl options; a column can set date
   expect(String(cells.date()(625104000, {}, col)) === '23.10.1989', `seconds: ${cells.date()(625104000, {}, col)}`);
   expect(dateOf(625104000, 'seconds') === t && dateOf(new Date(t), 'seconds') === t, 'dateOf in seconds');
   expect(Number.isNaN(dateOf(8.64e15, 'seconds')), 'seconds out of range');
+});
+check('a month next to a day takes the locale\'s form there (Polish, Russian); on its own, its own name', () => {
+  const t = Date.UTC(2025, 8, 3);
+  const cases = [['pl-PL', 'ukLong', '3 września 2025'], ['ru-RU', 'ukLong', '3 сентября 2025'], ['pl-PL', 'longMonthYear', 'wrzesień 2025'],
+    ['ru-RU', 'longMonthYear', 'сентябрь 2025'], ['en-GB', 'ukLong', '3 September 2025'], ['fi-FI', 'D MMM', '3 syys']];
+  for (const [l, f, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
+});
+check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {
+  for (const t of [NaN, Infinity, -Infinity]) expect(formatDate(t, 'DD.MM.YYYY') === '' && formatDate(t) === '', `${t}`);
+  for (const f of [null, 42, () => 'x', true]) expect(formatDate(at, f) === '23 Oct', `${String(f)}: ${formatDate(at, f)}`);
+});
+check('a date cell shows a string that isn\'t a date as text, and anything else as a dash, without throwing', () => {
+  const d = cells.date();
+  expect(out(d, 'TBC') === 'TBC', 'text');
+  const hostile = { get [Symbol.toStringTag]() { throw new Error('no'); }, toString() { throw new Error('no'); } };
+  const revoked = Proxy.revocable({}, {}); revoked.revoke();
+  for (const v of [{ a: 1 }, ['2025-03-01'], hostile, revoked.proxy, new Date('nope'), true])
+    expect(out(d, v).includes('–'), `${typeof v}: ${out(d, v)}`);
+});
+check('relative: years from 12 months on, rounded on the size either way', () => {
+  const today = Date.UTC(2025, 0, 1);
+  const cases = [[-10, 'last week'], [10, 'next week'], [-345, 'last year'], [345, 'next year'], [-330, '11 months ago'], [-45, '2 months ago'], [45, 'in 2 months']];
+  for (const [d, w] of cases) expect(formatDate(today + d * 864e5, 'relative', 'en-GB', today) === w, `${d}: ${formatDate(today + d * 864e5, 'relative', 'en-GB', today)}, not ${w}`);
+});
+check('a badge\'s tone is looked up by the text it shows, as card badges and filter dots do', () => {
+  const asked = [];
+  const c = { ...ctx, tone: (v) => { asked.push(v); return 'grey'; } };
+  for (const v of [null, undefined, 'Open', ['a', 'b']]) cells.badge()(v, {}, c);
+  expect(JSON.stringify(asked) === JSON.stringify(['', '', 'Open', 'a, b']), JSON.stringify(asked));
 });
 check('currency takes fraction digits without throwing', () => {
   expect(out(cells.currency('GBP'), 1234.5) === '£1,235', `default: ${out(cells.currency('GBP'), 1234.5)}`);

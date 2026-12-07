@@ -319,7 +319,9 @@ rows.map((row) => ({ ...row, received: row.received.valueOf() }))     // dayjs o
 
 `Date.parse` reads an ISO date on its own (`'2025-03-01'`) as UTC, but a date and time without an offset (`'2025-03-01T09:30'`) as local time, so add `'Z'` if it's UTC.
 
-A column's `dateFormat` sets how its dates read, everywhere the table shows them: the cells, the card corner and the date filter's chip. Without one they read "2 Dec". It can be a pattern, a named format, a locale style or `'relative'`:
+A column's `dateFormat` sets how its dates read, everywhere the table shows them: the cells, the card corner, the search and the date filter's chip. Without one they read "2 Dec". It can be a pattern, a named format, a locale style or `'relative'`. Set it with `dateFormat`, not with `render: cells.date(...)`: a renderer only changes the cells, and the search, chip and cards still follow `dateFormat`.
+
+The chip always shows whole dates: the column's `dateFormat` when it has a day, a month and a year (a locale style counts), "2 Dec" without one, and `D MMM YYYY` otherwise (for a time-only or month-and-year format, say).
 
 ```ts
 { key: 'born', label: 'Born', type: 'date', dateFormat: 'DD.MM.YYYY' }   // 23.10.1989
@@ -349,6 +351,8 @@ A pattern is made of these tokens. Dates are always read in UTC; month and day n
 | `mm` | 05 | 07 |
 | `ss` | 09 | 03 |
 | `A` | PM | AM |
+
+Next to a day (`D` or `DD`), `MMMM` and `MMM` take the form the locale uses there, as in Polish "3 września 2025" or Russian "3 сентября 2025" rather than the month's name on its own.
 
 Anything in square brackets is written as it is (`'D [of] MMMM'` gives "23 of October"), and so is anything that isn't a token, such as spaces, `/`, `.`, `,` and `:`. Put words in brackets, since their letters may be tokens.
 
@@ -392,13 +396,13 @@ The locale styles follow the table's `locale`, as `Intl.DateTimeFormat`'s `dateS
 | `long` | 23 October 1989 | October 23, 1989 |
 | `full` | Monday, 23 October 1989 | Monday, October 23, 1989 |
 
-`'relative'` counts whole days from `config.date.today` (or now, without one) in the table's locale: "today", "yesterday", "3 days ago", "in 2 weeks", "last month", "next year". Days up to a week are counted in days, then weeks, months (of 30 days) and years.
+`'relative'` counts whole UTC days from `config.date.today` (or now, without one) in the table's locale: "today", "yesterday", "3 days ago", "in 2 weeks", "last month", "next year". Under a week it counts days, then weeks, then months of 30 days, and years from 12 months on.
 
 `formatDate(timestamp, format?, locale?, today?)` (exported) formats a timestamp the same way.
 
-A value that isn't a date is shown as text, sorts last in a date sort and is left out while dates are chosen. Nothing about it throws. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export all read dates this way, and so can you: `dateOf(value, unit?)` (exported) gives the timestamp in milliseconds, or `NaN` for no date.
+A value that isn't a date sorts last in a date sort and is left out while dates are chosen. A date cell shows a string as it is and anything else (an object, an invalid `Date`) as a dash. Nothing about it throws. A date column with text or other objects in it gets a warning in the console, once per column. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export all read dates this way, and so can you: `dateOf(value, unit?)` (exported) gives the timestamp in milliseconds, or `NaN` for no date.
 
-The date filter's range includes both its first and last days, whatever the time on them, and `today` can be any time on the current day. A date column's search text, and what its "contains" filters look in, is the date as YYYY-MM-DD and as it reads in the column's `dateFormat` (as day and month, "2 Dec", without one; a relative date is found by its day and month too). So with `'DD.MM.YYYY'`, searching "23.10" finds 23 October, and with `monthYear`, "Oct 1989" does. Export writes dates as YYYY-MM-DD whatever their `dateFormat` (see [Export](#export)). Elsewhere, a `Date` in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
+The date filter's range includes both its first and last days, whatever the time on them, and `today` can be any time on the current day. A date column's search text, and what its "contains" filters look in, is the date as YYYY-MM-DD and as it reads in the column's `dateFormat` (as day and month, "2 Dec", without one; a relative date is found by its day and month too). So with `'DD.MM.YYYY'`, searching "23.10" finds 23 October, and with `monthYear`, "Oct 1989" does. Export writes a date column's dates as YYYY-MM-DD (or YYYY-MM-DD HH:mm:ss with a time) whatever their `dateFormat` (see [Export](#export)). Elsewhere, a `Date` in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
 
 ### Cards
 
@@ -472,7 +476,7 @@ Actions change the table's own copy of the data. To save changes elsewhere, do i
 
 ### Export
 
-Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD (or full ISO, such as `2025-03-01T09:30:00.000Z`, when they have a time of day) and other values as stored. A date column's `dateFormat` doesn't change this: spreadsheets read ISO dates as dates in every locale, but would read `03/04/2025` either way round. It offers the selected rows (when there are any: all of them, in the table's order, even ones the search or filters hide), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
+Export makes a CSV of the columns on show, in their order, with a date column's dates as YYYY-MM-DD, or YYYY-MM-DD HH:mm:ss (UTC) when they have a time of day, and other values as stored. A date column's `dateFormat` doesn't change this: spreadsheets read these as dates and date-times in every locale, but would read `03/04/2025` either way round. It offers the selected rows (when there are any: all of them, in the table's order, even ones the search or filters hide), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
 
 `onExport(csv, rows, request)` gets the CSV, the rows in it, and an `ExportRequest`:
 
@@ -626,7 +630,7 @@ The query:
 type TableQuery = {
   search: string;                                   // trimmed, '' for none
   filters: Record<string, FilterCondition>;         // only those in use: { op: 'is' | 'not' | 'has' | 'lacks', values, text }
-  dates: [number | null, number | null] | null;     // [from, to], both days included, as UTC midnight timestamps; null for an open end
+  dates: [number | null, number | null] | null;     // [from, to], both days included, as UTC midnight timestamps in milliseconds whatever the column's unit; null for an open end
   sort: Sort[];                                     // by the first, then the next for ties
   page: number;                                     // from 0
   pageSize: number;
@@ -689,6 +693,7 @@ The smoke and stress tests need Playwright and Chromium already installed (they 
 
 Most 0.1 code keeps working. What changed underneath it:
 
+- Breaking: dates. A date is a number (a timestamp in milliseconds, or seconds with `unit: 'seconds'`) or a `Date`, and nothing else. ISO strings and dayjs, moment or Luxon objects are not dates: they sort last, are left out while dates are chosen, and a date cell shows a string as it is and an object as a dash. Convert them when you load the rows (`Date.parse(row.received)`, `row.received.valueOf()`); see [Dates](#dates). A date column holding text or objects gets a console warning, once per column, to help find them.
 - `mountTable` returns the table's instance instead of a plain function. The instance is still a function that removes the table, so `const unmount = mountTable(…); unmount()` works as before. `mountTableTabs` likewise.
 - The search waits 120ms after a key before searching (`searchDelay`). Set `searchDelay: 0` for the old behaviour, in tests that type and check at once, say.
 - The table keeps each row's search text and sort order until the rows change. If you change rows in place outside an action, call `refresh()` (or give it new rows with `setRows`).
