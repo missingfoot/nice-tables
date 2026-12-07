@@ -47,7 +47,8 @@ const trust = (s: string) => new Trusted(s) as unknown as string;
 const svg = (d: string, cls = '') => `<svg${cls ? ` class="${cls}"` : ''} viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const starPath = '<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6Z"/>';
 const num = (v: Value) => (typeof v === 'number' ? v : Number(v));
-const list = (v: Value): string[] => (Array.isArray(v) ? v.map((x) => textOfValue(x)) : v === null || v === undefined || v === '' ? [] : textOfValue(v).split(',').map((s) => s.trim()).filter(Boolean));
+// (A tag that can't be turned into text throws, as in 0.2.0, so the cell's guard shows a dash and logs it)
+const list = (v: Value): string[] => (Array.isArray(v) ? v.map((x) => toText(x)) : v === null || v === undefined || v === '' ? [] : toText(v).split(',').map((s) => s.trim()).filter(Boolean));
 
 // Intl formatters are slow to make, so each locale and set of options gets one, made once
 const made = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>();
@@ -250,8 +251,9 @@ export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatO
 /** A value as text, for search, filters, cells and export: a Date as its ISO date rather than its long String(), an
  *  invalid one as nothing; lists joined with `join`; nothing as '' */
 export const textOfValue = (v: unknown, join = ' '): string => {
-  // Never throws: a value that can't be turned into text (an object with no toString, a revoked Proxy) is ''
-  try { return toText(v, join); } catch { return ''; }
+  // Never throws: a value that can't be turned into text (an object with no toString, a revoked Proxy) is '', and in a
+  // list only that item is
+  try { return Array.isArray(v) ? v.map((x) => textOfValue(x)).join(join) : toText(v, join); } catch { return ''; }
 };
 // The same, but a value that can't be turned into text throws: the text cells use this, so their guard shows a dash
 // and the console names the column, as for any other app error

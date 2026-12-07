@@ -6,10 +6,19 @@
 
 - A value with no `toString` (`Object.create(null)`) or a revoked Proxy in a search column no longer stops the table mounting: turning app values into text never throws (#1).
 - `searchValue`, `filterValue`, `sortValue` and `format` hooks are guarded like renderers: one that throws gives nothing (a `sortValue` that throws sorts the row last) and the console says so once (#2).
-- A row whose getter throws no longer breaks drawing: every read of a row's value on the way to the screen, the search, filters and sort is guarded, and counts as nothing (#3).
+- A row whose getter throws no longer breaks drawing: every read of a row's value (drawing, search, filters, sort, export, the date check, row titles) is guarded, counts as nothing and is logged once (#3).
+- Other values that used to stop the table no longer do: a list whose items or length can't be read, an `id` that can't be turned into text (the row gets a key of its own), an action's `disabled` hook that throws (the action stays enabled), and a title that can't be read when an action runs.
+- Every value that worked in 0.2.0 sorts, filters, searches and exports exactly as before. A value whose comparison or conversion throws sorts last.
 - A date column's search and "contains" filters find text as it is and nothing else, so `true`, lists and dayjs objects (which the cell shows as a dash) aren't found (#4).
 - The date check only looks for milliseconds in columns of seconds, so it stops early elsewhere (#5).
 - The stubbed calendar unit test uses a locale tag of its own (#6).
+
+### Changed
+
+Beyond the crashes above, these are the only results that differ from 0.2.0:
+
+- #4's date-column search, above.
+- `tone` and `rank` only match their own keys, so a value such as `constructor`, `toString` or `__proto__` gets the grey tone and sorts after the ranked values, instead of picking up a built-in property.
 
 ## 0.2.0
 

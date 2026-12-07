@@ -322,11 +322,39 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     try { return formatDate(t, showsWholeDate(f) ? f : 'medium', locale); } catch { return fmt(t); }
   };
   const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="${esc(L.clearSearch)}">${icon.x}</button>`;
-  // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
-  const keyOf = (r: Row) => String(r.id);
   let byKey = new Map<string, Row>();
   // Bumped whenever the rows change, so what's worked out from them (search text, sort order, results) is redone
   let dataVersion = 0;
+  // A renderer (or card hook) that throws doesn't break the table: its cell shows a dash, and the console says so, once
+  // per column
+  const threw = new Set<string>();
+  const guard = <T,>(what: string, fn: () => T, fallback: T, instead = 'a dash'): T => {
+    try { return fn(); } catch (err) {
+      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; showing ${instead} instead (said once)`, err); }
+      return fallback;
+    }
+  };
+  // Whether a value is a list; a revoked Proxy (which Array.isArray throws on) isn't
+  const isList = (v: unknown): v is unknown[] => { try { return Array.isArray(v); } catch { return false; } };
+  // Every read of an app's value goes through here (the screen, search, filters, sort, export and the date check): a
+  // row whose getter throws (a class, a Proxy) reads as nothing, and the console says so, once per column
+  const read = (r: Row, key: string): Value => {
+    try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, undefined, 'nothing'); }
+  };
+  // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row. An id that can't be
+  // turned into text gets a key of its own (and the console says so, once)
+  const odd = new WeakMap<object, string>();
+  let oddCount = 0;
+  const keyOf = (r: Row): string => {
+    try { return String(r.id); } catch (err) {
+      let k = odd.get(r);
+      if (k === undefined) {
+        odd.set(r, (k = `\u0000row${oddCount++}`));
+        guard('turning a row\'s id into text', () => { throw err; }, undefined, 'a key of its own');
+      }
+      return k;
+    }
+  };
   // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
   // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
   // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
@@ -356,11 +384,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       // (a value that failed to convert) and an invalid Date do
       const seen = new Set<'ms' | 'not'>();
       for (let i = 0, found = 0; i < rows.length && i < 5000 && found < 200 && seen.size < left.length; i++) {
-        let v: unknown;
-        try { v = rows[i][key]; } catch { v = Symbol('unreadable'); }
+        const v = read(rows[i], key);   // a getter that throws reads as nothing (and is logged)
         if (v === null || v === undefined || v === '') continue;
         found++;
-        const bad = typeof v === 'symbol' ? 'not' : notDate(v, key);
+        const bad = notDate(v, key);
         if (bad && left.includes(bad)) seen.add(bad);
       }
       for (const bad of seen) {
@@ -542,7 +569,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   const many = (n: number) => L.count(n, noun);
   const byId = (key: string) => byKey.get(key)!;
-  const nameOf = (r: Row) => { try { return String(r[title]); } catch { return ''; } };
+  const nameOf = (r: Row) => { try { return String(read(r, title)); } catch { return ''; } };
 
   // Shown columns, frozen ones first
   const colOf = (key: string) => columns.find((c) => c.key === key)!;
@@ -552,7 +579,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return [...frozen, ...shown.filter((c) => !state.frozen.includes(c.key))];
   };
 
-  const toneOf = (v: string) => tone[v] ?? 'grey';
+  // Only the config's own keys: 'constructor' or 'toString' isn't a tone
+  const toneOf = (v: string) => (Object.hasOwn(tone, v) ? tone[v] : 'grey');
   const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
@@ -612,22 +640,6 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     let fn = renderers.get(c);
     if (!fn) renderers.set(c, (fn = c.render ?? typeRenderer(c.type)));
     return fn;
-  };
-  // A renderer (or card hook) that throws doesn't break the table: its cell shows a dash, and the console says so, once
-  // per column
-  const threw = new Set<string>();
-  const guard = <T,>(what: string, fn: () => T, fallback: T, instead = 'a dash'): T => {
-    try { return fn(); } catch (err) {
-      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; showing ${instead} instead (said once)`, err); }
-      return fallback;
-    }
-  };
-  // Every read of an app's value on the way to the screen, the search, filters and sort goes through here: a row whose
-  // getter throws (a class, a Proxy) reads as nothing there, and the console says so, once per column
-  // Whether a value is a list; a revoked Proxy (which Array.isArray throws on) isn't
-  const isList = (v: unknown): v is unknown[] => { try { return Array.isArray(v); } catch { return false; } };
-  const read = (r: Row, key: string): Value => {
-    try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, undefined, 'nothing'); }
   };
   // The app's searchValue, filterValue, sortValue and format hooks, guarded like renderers
   const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(`the ${name} hook for column "${c.key}"`, fn, fallback, 'nothing');
@@ -691,14 +703,26 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // What "contains" looks in: the value as stored and as shown, like 800 and £800
   // A value as text: lists joined, nothing as nothing
   const valueText = (v: Value) => textOfValue(v);
+  // A list's items as text. A list whose items or length can't be read (a throwing index getter, a Proxy) gives each
+  // unreadable item as '', or [''] if even its length can't be read
+  const listText = (v: unknown[]): string[] => {
+    try { return v.map((x) => textOfValue(x)); } catch { /* read each item on its own */ }
+    try {
+      const out: string[] = [];
+      for (let i = 0, n = v.length; i < n; i++) { let x: unknown; try { x = v[i]; } catch { x = ''; } out.push(textOfValue(x)); }
+      return out;
+    } catch { return ['']; }
+  };
   // What a filter matches against: the column's filterValue, or the value (a list matches if any of it does)
   const filterOf = (r: Row, key: string): string[] => {
     const col = colOf(key);
     const v = col?.filterValue ? hooked(col, 'filterValue', () => col.filterValue!(r), '' as string | string[]) : read(r, key);
-    return isList(v) ? v.map((x) => textOfValue(x)) : [textOfValue(v)];
+    return isList(v) ? listText(v) : [textOfValue(v)];
   };
   // 'contains' looks in the same text as the search: on a date column, the date as YYYY-MM-DD and as day and month
-  const formatted = (col: Column, r: Row) => textOfValue(hooked(col, 'format', () => col.format!(read(r, col.key), r), ''));
+  // A hook's result as text, as 0.2.0 wrote it (a template string, so null is 'null'); one that can't be is ''
+  const asTemplate = (x: unknown) => { try { return `${x as string}`; } catch { return ''; } };
+  const formatted = (col: Column, r: Row) => asTemplate(hooked(col, 'format', () => col.format!(read(r, col.key), r), ''));
   const textOf = (r: Row, key: string) => {
     const col = colOf(key);
     if (isDateCol(key) && !col?.filterValue) return `${dateWords(read(r, key), key)} ${col?.format ? formatted(col, r) : ''}`.toLowerCase();
@@ -720,19 +744,40 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // A relative date ("yesterday") is found by its day and month too
     return `${isoText(t)} ${shownDate(t, key)}${colOf(key)?.dateFormat === 'relative' ? ` ${fmt(t)}` : ''}`;
   };
-  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? textOfValue(hooked(col, 'searchValue', () => col.searchValue!(r), ''))
+  // A searchValue's result as 0.2.0 joined it (null and undefined as '', anything else through String)
+  const asJoined = (x: unknown) => { try { return x === null || x === undefined ? '' : String(x); } catch { return ''; } };
+  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? asJoined(hooked(col, 'searchValue', () => col.searchValue!(r), ''))
     : col?.type === 'date' || k === dateKey ? dateWords(read(r, k), k) : valueText(read(r, k)))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
-  // Other objects sort by their text, so the comparison never calls the app's code (or throws)
+  // As in 0.2.0; a value that throws on the way is nothing to sort by
   const sortable = (v: Value): string | number => {
-    if (typeof v === 'number' || typeof v === 'string') return v;
-    if (typeof v === 'boolean') return Number(v);
-    if (v === null || v === undefined) return '';
-    try { if (Object.prototype.toString.call(v) === '[object Date]') return dateOf(v); } catch { return ''; }
-    return textOfValue(v, ', ');
+    try {
+      return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : Object.prototype.toString.call(v) === '[object Date]' ? dateOf(v) : (v as string | number | null | undefined) ?? '';
+    } catch { return ''; }
+  };
+  // A sort key the comparison can use. An object is compared as in 0.2.0 (through Symbol.toPrimitive, valueOf or
+  // toString, as < does), so first that's done here: if it throws or gives no primitive (no valueOf or toString, a
+  // revoked Proxy), or the key is a symbol, it's nothing to sort by
+  const comparable = (k: unknown): unknown => {
+    if (k === null || k === undefined || typeof k === 'string' || typeof k === 'number' || typeof k === 'bigint' || typeof k === 'boolean') return k;
+    if (typeof k === 'symbol') return null;
+    const prim = (p: unknown) => p === null || (typeof p !== 'object' && typeof p !== 'function');
+    try {
+      const o = k as Record<PropertyKey, unknown>;
+      const to = o[Symbol.toPrimitive];
+      if (to !== undefined && to !== null) { const p = (to as (h: string) => unknown).call(k, 'number'); return prim(p) && typeof p !== 'symbol' ? k : null; }
+      for (const m of ['valueOf', 'toString']) {
+        const f = o[m];
+        if (typeof f !== 'function') continue;
+        const p = f.call(k);
+        if (prim(p)) return typeof p === 'symbol' ? null : k;
+      }
+    } catch { /* below */ }
+    return null;
   };
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
-  const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (isList(v) && !v.length);
+  const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (isList(v) && emptyList(v));
+  const emptyList = (v: unknown[]) => { try { return !v.length; } catch { return false; } };
   const sortKey = (v: string | number) => (missing(v) ? null : v);
   // Dates: see dateOf (in cells.ts) for what counts as one
   const isDateCol = (key: string) => key === dateKey || colOf(key)?.type === 'date';
@@ -761,18 +806,22 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
-      // A sortValue that throws, or gives something that isn't text or a number, is nothing to sort by: the row goes last
-      const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), null as unknown); return typeof x === 'string' || typeof x === 'number' ? sortKey(x) : null; };
-      return { dir, val: (r: Row) => { if (col?.sortValue) return own(r); const v = read(r, key); return missing(v) ? null : rank ? rank[textOfValue(v)] ?? 99 : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); } };
+      // A sortValue that throws is nothing to sort by: the row goes last. Whatever it gives is used as in 0.2.0
+      const failed = {};
+      const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), failed as string | number); return x === failed ? null : sortKey(x); };
+      // A rank is looked up by the value's text (String, as in 0.2.0), among the rank's own keys only
+      const ranked = (v: Value) => { let k: string; try { k = String(v); } catch { return null; } return Object.hasOwn(rank!, k) ? rank![k] : 99; };
+      return { dir, val: (r: Row) => comparable(col?.sortValue ? own(r) : (() => { const v = read(r, key); return missing(v) ? null : rank ? ranked(v) : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); })()) };
     });
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
     // No date is null, not 0: those rows go last
     const dates = dateKey ? list.map((e) => dateSort(read(e.row, dateKey), dateKey)) : null;
+    const ids = list.map((e) => comparable(read(e.row, 'id')));
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
-        const x = keys[l][i], y = keys[l][j];
+        const x = keys[l][i] as number | null, y = keys[l][j] as number | null;
         if (x === y) continue;
         if (x === null || y === null) return x === null ? 1 : -1;
         return (x < y ? -1 : 1) * dirs[l];
@@ -781,7 +830,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const a = dates[i], b = dates[j];
         return a === null ? 1 : b === null ? -1 : b - a;
       }
-      const a = list[i].row.id, b = list[j].row.id;
+      const a = ids[i] as number, b = ids[j] as number;
       return a < b ? -1 : a > b ? 1 : 0;
     });
     const out = order.map((i) => list[i]);
@@ -984,7 +1033,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     closeMenu();
     // Never on no rows: the ones it was for have gone (taken away, or no longer on the page)
     if (!picked.length) return;
-    const who = picked.length === 1 && picked[0][title] !== undefined ? nameOf(picked[0]) : many(picked.length);
+    const who = picked.length === 1 && read(picked[0], title) !== undefined ? nameOf(picked[0]) : many(picked.length);
     if (a.apply) {
       busy = true;
       showBusy();
@@ -1365,7 +1414,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A row's own menu: the same actions as the selection bar, with anything that takes the row away last
   function rowMenu(id: string) {
     const r = byId(id);
-    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${busy || a.disabled?.(r) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
+    // An action's disabled hook that throws leaves it enabled (and the console says so, once)
+    const off = (a: Action) => !!a.disabled && guard(`the disabled hook of action "${a.id}"`, () => !!a.disabled!(r), false, 'it enabled');
+    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${busy || off(a) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
     const keep = actionDefs.filter((a) => !a.removes), go = actionDefs.filter((a) => a.removes);
     return `<p class="dt-menu-heading">${esc(nameOf(r))}</p>${keep.map(item).join('')}${go.length ? `<div class="dt-menu-rule"></div>${go.map(item).join('')}` : ''}`;
   }
@@ -1447,8 +1498,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "the column's value");
         if (x !== failed) return stored(x);
       }
-      let v: Value;
-      try { v = r[c.key]; } catch { return ''; }
+      const v = read(r, c.key);
       // Dates in ISO 8601 (UTC), whatever their dateFormat: YYYY-MM-DD at midnight, else in full, as
       // 2025-03-01T09:30:00.000Z (Dates in other columns are written the same way)
       let t = NaN;

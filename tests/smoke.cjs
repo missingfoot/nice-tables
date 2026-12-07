@@ -914,6 +914,132 @@ async function until(fn, ms = 3000) {
     expect(got.hSortLast === '2,3,5', `h sort: ${got.hSortLast}`);
     expect(got.selected === 30 && got.csvLines === 31 && got.views === 1 && got.page.split(',').length === 10 && got.cards > 0 && got.logged > 0, JSON.stringify(got));
   });
+  await check('0.2.1 keeps 0.2.0\'s results: sortValue Dates and booleans, Number wrappers and bigints sort as before; odd lists, ids, titles, ranks, tones and disabled hooks don\'t break anything', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const logged = [];
+      const was = [console.error, console.warn];
+      console.error = (...a) => logged.push(String(a[0]));
+      console.warn = () => {};
+      let t, csv = '';
+      const out = {};
+      try {
+        const badIndex = ['a', 'b']; Object.defineProperty(badIndex, 0, { get() { throw new Error('index'); } });
+        const badLength = new Proxy(['c'], { get(o, p) { if (p === 'length') throw new Error('length'); return o[p]; } });
+        const rows = [10, 9, 100].map((n, i) => ({ id: i + 1, name: `R${i + 1}`, n, wrap: new Number(n), big: BigInt(n), status: ['Low', 'constructor', 'High'][i],
+          tags: i === 0 ? ['urgent', Object.create(null)] : ['calm'], odd: i === 0 ? badIndex : i === 1 ? badLength : ['x'] }));
+        Object.defineProperty(rows[1], 'name', { enumerable: true, get() { throw new Error('title'); } });
+        rows.push({ id: Object.create(null), name: 'NoId', n: 50, wrap: new Number(50), big: 50n, status: 'High', tags: [], odd: [] });
+        window.__ran = 0;
+        t = window.demoTables.mountTable(el, {
+          name: 'Same', noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0, rows,
+          columns: [{ key: 'name', label: 'Name' }, { key: 'wrap', label: 'Wrap' }, { key: 'big', label: 'Big' },
+            { key: 'when', label: 'When', sortValue: (r) => new Date(Date.UTC(2025, 0, 1) - r.n * 864e5) },
+            { key: 'even', label: 'Even', sortValue: (r) => r.n % 2 === 1 },
+            { key: 'status', label: 'Status', type: 'badge' }, { key: 'tags', label: 'Tags', type: 'tags' }, { key: 'odd', label: 'Odd' }],
+          search: ['name', 'tags'], filters: [], tone: { High: 'red' }, rank: { status: { High: 0, Low: 1 } }, sort: { key: 'n', dir: 1 }, views: [], card: {},
+          actions: [{ id: 'go', label: 'Go', icon: 'check', disabled: (r) => { if (r.n === 10) throw new Error('disabled'); return false; }, apply: (picked) => { window.__ran += picked.length; }, done: () => 'done' }],
+          onExport: (text) => { csv = text; },
+        });
+        const names = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => (/^\d$/.test(b.dataset.dtRow) ? `R${b.dataset.dtRow}` : 'X'));
+        const by = (key, dir = 1) => { t.setState({ sort: [{ key, dir }] }); return names().join(); };
+        out.mounted = names().length;
+        // R1's tags cell: one tag can't be turned into text, so the cell shows a dash (and says so once), as in 0.2.0
+        out.tagCell = [...el.querySelector('[data-dt-body] [data-dt-row="1"]').closest('tr').querySelectorAll('td')].map((d) => d.textContent.trim()).includes('–');
+        out.wrap = by('wrap'); out.big = by('big'); out.when = by('when'); out.even = by('even'); out.status = by('status');
+        out.tone = [...el.querySelectorAll('[data-dt-body] .dt-badge')].filter((b) => b.textContent === 'constructor').map((b) => b.dataset.tone).join();
+        t.setState({ sort: [{ key: 'n', dir: 1 }], filters: { odd: { op: 'has', text: 'b' } } }); out.oddFilter = names().length;
+        t.setState({ filters: {} }); out.oddSort = by('odd');
+        t.setState({ search: 'urgent' }); out.urgent = names().join();
+        t.setState({ search: '', sort: [{ key: 'n', dir: 1 }] });
+        el.querySelector('[data-dt-open="export"]').click();
+        el.querySelector('[data-dt-export="view"]')?.click();
+        out.csvUrgent = csv.split('\r\n').some((l) => l.includes('urgent; '));
+        // The row menu for R1 (whose disabled hook throws) and R2 (whose title can't be read)
+        for (const id of ['1', '2']) {
+          el.querySelector(`[data-dt-body] [data-dt-row="${id}"]`).click();
+          const go = document.querySelector('[data-dt-menu] [data-dt-do="go"]') || el.querySelector('[data-dt-do="go"]');
+          out[`menu${id}`] = go ? (go.disabled ? 'disabled' : 'enabled') : 'none';
+          go?.click();
+          await new Promise((done) => setTimeout(done, 50));
+        }
+        out.ran = window.__ran;
+        out.logged = logged;
+        return out;
+      } catch (e) { out.error = String(e && e.stack || e); return out; } finally {
+        [console.error, console.warn] = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    expect(got.mounted === 4, `mounted ${got.mounted}`);
+    // n is 10, 9, 100 and 50 (X, the row whose id has no text)
+    expect(got.wrap === 'R2,R1,X,R3', `Number wrappers sort numerically: ${got.wrap}`);
+    expect(got.big === 'R2,R1,X,R3', `bigints sort numerically: ${got.big}`);
+    expect(got.when === 'R3,X,R1,R2', `a sortValue giving Dates sorts by time: ${got.when}`);
+    expect(got.even === 'X,R1,R3,R2', `a sortValue giving booleans puts false first (ties by id): ${got.even}`);
+    expect(got.status === 'X,R3,R1,R2', `rank: 'constructor' isn't ranked, so it goes last (ties by id): ${got.status}`);
+    expect(got.oddFilter === 1 && got.oddSort.split(',').length === 4, `odd lists: filter ${got.oddFilter}, sort ${got.oddSort}`);
+    expect(got.tone === 'grey', `tone for 'constructor': ${got.tone}`);
+    expect(got.urgent === 'R1' && got.csvUrgent, `urgent: ${got.urgent}, csv ${got.csvUrgent}`);
+    expect(got.tagCell, 'the tags cell with an unreadable tag shows a dash');
+    expect(got.menu1 === 'enabled' && got.menu2 === 'enabled' && got.ran === 2, `menus ${got.menu1}, ${got.menu2}; ran ${got.ran}`);
+    const said = (s) => got.logged.filter((l) => l.includes(s)).length;
+    expect(said('disabled hook of action "go"') === 1, `the throwing disabled hook is logged once: ${got.logged.join(' | ')}`);
+    expect(said('turning a row\'s id into text') === 1, `the id with no text is logged once: ${got.logged.join(' | ')}`);
+  });
+  await check('a contains filter on a column whose format throws, lists and objects in a date column, and the early stop for bad dates', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const logged = [];
+      const was = [console.error, console.warn];
+      console.error = (...a) => logged.push(String(a[0]));
+      console.warn = (...a) => logged.push(String(a[0]));
+      let t, reads = 0;
+      const out = {};
+      try {
+        const day = Date.UTC(2025, 2, 4);
+        const rows = Array.from({ length: 200 }, (_, i) => {
+          const r = { id: i + 1, name: `R${i + 1}`, code: `k${i}x`, on: i === 0 ? [day] : i === 1 ? { toString: () => '2025' } : i === 2 ? day : undefined };
+          // Counts how often the date column is read
+          Object.defineProperty(r, 'seen', { enumerable: true, get() { reads++; return i === 0 ? 'not a date' : day; } });
+          return r;
+        });
+        t = window.demoTables.mountTable(el, {
+          name: 'Odd', noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0, rows, pageSize: 1,
+          columns: [{ key: 'name', label: 'Name' }, { key: 'code', label: 'Code', format: (v) => { if (v === 'k3x') throw new Error('format'); return `#${v}`; } },
+            { key: 'on', label: 'On', type: 'date' }, { key: 'seen', label: 'Seen', type: 'date' }],
+          search: ['name', 'on'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+        });
+        out.reads = reads;
+        // The page shows one row, so the range ("1–1 of 7") gives the count
+        const found = () => { const text = el.querySelector('[data-dt-range]')?.textContent || ''; return text.includes(' of ') ? Number(text.split(' of ')[1].replace(/[^0-9]/g, '')) : el.querySelectorAll('[data-dt-body] [data-dt-row]').length; };
+        const first = () => el.querySelector('[data-dt-body] [data-dt-row]')?.dataset.dtRow;
+        t.setState({ filters: { code: { op: 'has', text: '#k1x' } } });
+        out.contains = `${found()}:${first()}`;
+        t.setState({ filters: { code: { op: 'has', text: '#k3x' } } });
+        out.thrown = found();
+        t.setState({ filters: {}, search: '2025' });
+        out.search2025 = `${found()}:${first()}`;
+        out.logged = logged;
+        return out;
+      } catch (e) { out.error = String(e && e.stack || e); return out; } finally {
+        [console.error, console.warn] = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    expect(got.contains === '1:2', `contains finds the formatted text: ${got.contains}`);
+    expect(got.thrown === 0, `the row whose format threw has no text to find: ${got.thrown}`);
+    expect(got.search2025 === '1:3', `only the real date matches 2025, not the list or the object: ${got.search2025}`);
+    // 200 rows with a bad first value: checking stops at once (one read there, one more to draw the page)
+    expect(got.reads <= 3, `the date check stops at the first bad value: ${got.reads} reads`);
+    expect(got.logged.filter((l) => l.includes('format hook for column "code"')).length === 1, got.logged.join(' | '));
+  });
   await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {
       const t = window.demoTables.control;
