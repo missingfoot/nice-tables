@@ -287,20 +287,19 @@ export const icon = {
   width: svg('<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>'),
 };
 
-/** Fills in a table's markup and wires it up. Returns a function that stops it listening to the page, for when it's replaced */
-/** The rows a table keeps: each an object whose id can be turned into text. The same list when every row is */
-export function keptRows(list: Row[]): Row[] {
-  let out: Row[] | null = null;
-  for (let i = 0; i < list.length; i++) {
-    let r: Row | null | undefined;
-    let ok = false;
-    try { r = list[i]; ok = r !== null && (typeof r === 'object' || typeof r === 'function'); if (ok) String(r!.id); } catch { ok = false; }
-    if (!ok && !out) out = list.slice(0, i);
-    else if (ok && out) out.push(r!);
-  }
-  return out ?? list;
+/** A row's key: its id as text, or null when the row isn't an object or its id can't be turned into text */
+export function rowKey(r: unknown): string | null {
+  try { return r !== null && (typeof r === 'object' || typeof r === 'function') ? String((r as Row).id) : null; } catch { return null; }
 }
 
+/** How many of these rows a table shows: those with a key (see rowKey). Nothing is copied */
+export function countRows(list: Row[]): number {
+  let n = 0;
+  for (let i = 0; i < list.length; i++) { let r: unknown; try { r = list[i]; } catch { continue; } if (rowKey(r) !== null) n++; }
+  return n;
+}
+
+/** Fills in a table's markup and wires it up. Returns a function that stops it listening to the page, for when it's replaced */
 export function fillTable(root: HTMLElement, config: TableConfig): TableInstance {
   const stop = new AbortController();
   const { signal } = stop;
@@ -356,19 +355,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
   // What read gives for a value that threw, where that matters (the date check)
   const unreadable = Symbol('unreadable');
-  // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row. Rows are checked
-  // when they're indexed (see usable); one whose id goes bad in place after that has the key '' until then
-  const keyOf = (r: Row) => { try { return String(read(r, 'id')); } catch { return ''; } };
-  // The rows the table keeps, each time it indexes them (at mount, setRows, refresh, after an action): each must be an
-  // object whose id can be turned into text. Others (null, an id getter that throws, an id with no toString) are left
-  // out, and the console says how many. The same list comes back when every row is fine
-  const usable = (list: Row[]): Row[] => {
-    const out = keptRows(list);
-    if (out === list) return list;
-    const n = list.length - out.length;
-    console.warn(`nice-tables: left out ${n} ${n === 1 ? 'row' : 'rows'} that ${n === 1 ? "isn't an object" : "aren't objects"} with an id that can be turned into text (see README: Rows)`);
-    return out;
-  };
+  // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row. Worked out once per
+  // row each time the rows are indexed (see reindex) and used from then on, so an id that changes or goes bad in place
+  // can't give a row a key that clashes with another's. A row not indexed (a stand-in for a selected row in server
+  // mode) has its key worked out now
+  let keyFor = new Map<Row, string>();
+  const keyOf = (r: Row) => keyFor.get(r) ?? rowKey(r) ?? '';
+  // The rows the table shows, searches, filters, sorts and exports: the app's rows (which the table never copies),
+  // less those that aren't objects or whose id can't be turned into text
+  let live: Row[] = [];
   // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
   // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
   // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
@@ -397,9 +392,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       // Up to 200 values, looking through at most 5,000 rows; nothing (null, undefined or '') doesn't count, but NaN
       // (a value that failed to convert) and an invalid Date do
       const seen = new Set<'ms' | 'not'>();
-      for (let i = 0, found = 0; i < rows.length && i < 5000 && found < 200 && seen.size < left.length; i++) {
+      for (let i = 0, found = 0; i < live.length && i < 5000 && found < 200 && seen.size < left.length; i++) {
         // A getter that throws (logged once) counts as a value that isn't a date
-        const v = read(rows[i], key, unreadable);
+        const v = read(live[i], key, unreadable);
         if (v === unreadable) { found++; if (left.includes('not')) seen.add('not'); continue; }
         if (v === null || v === undefined || v === '') continue;
         found++;
@@ -414,19 +409,41 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       }
     }
   };
-  // Ids must be unique: rows with two the same say so, once each time rows are given (at mount and in setRows). A row
-  // with no id has the id "undefined"
-  let idsChecked = false;
+  // Indexing the rows (at mount, setRows, refresh, after an action, a server page): each row's key, once, and the rows
+  // with one. Rows left out (null, not an object, an id that can't be text) and ids that two rows share say so, once
+  // each time rows are given (at mount and in setRows; a row with no id has the id "undefined"). Then the selection
+  // follows: a row that went, or whose id changed, is no longer selected
+  let warnedLeftOut = false;
+  let warnedTwice = false;
   const reindex = () => {
-    if (!source) rows = usable(rows);
+    keyFor = new Map();
     byKey = new Map();
+    live = [];
+    let left = 0;
     let twice: string | undefined;
-    for (const r of rows) { const k = keyOf(r); if (twice === undefined && byKey.has(k)) twice = k; byKey.set(k, r); }
-    if (twice !== undefined && !source && !idsChecked) console.warn(`nice-tables: rows share the id "${twice}"; ids must be unique (see README: Rows)`);
-    idsChecked = true;
+    for (let i = 0; i < rows.length; i++) {
+      let r: Row | undefined;
+      try { r = rows[i]; } catch { left++; continue; }
+      const k = rowKey(r);
+      if (k === null) { left++; continue; }
+      if (twice === undefined && byKey.has(k)) twice = k;
+      keyFor.set(r!, k);
+      byKey.set(k, r!);
+      live.push(r!);
+    }
+    if (left && !warnedLeftOut) {
+      warnedLeftOut = true;
+      console.warn(`nice-tables: left out ${left} ${left === 1 ? 'row' : 'rows'} that ${left === 1 ? "isn't an object" : "aren't objects"} with an id that can be turned into text (see README: Rows)`);
+    }
+    if (twice !== undefined && !source && !warnedTwice) { warnedTwice = true; console.warn(`nice-tables: rows share the id "${twice}"; ids must be unique (see README: Rows)`); }
     dataVersion++;
     checkDates();
+    // Server mode keeps rows selected on other pages; a page coming in looks after its own (see load). Nothing is
+    // selected yet the first time
+    if (!source && indexed) repoint();
+    indexed = true;
   };
+  let indexed = false;
   reindex();
 
   // Date presets, as [start, end] days, both included
@@ -571,7 +588,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A selected row as it is now: the table's current object for it, else the one kept when it was picked
   const selRow = (k: string) => byKey.get(k) ?? selected.get(k)!;
   const selectedRows = () => [...selected.keys()].filter((k) => !unseen.has(k)).map(selRow);
-  const selectedIds = () => [...selected.values()].map((r) => read(r, 'id') as Id);
+  // Each selected row's id as the app gave it (or its key, if the id can't be read now)
+  const selectedIds = () => [...selected].map(([k, r]) => { const v = read(r, 'id'); return v === undefined ? k : v as Id; });
   const unselect = (k: string) => { selected.delete(k); unseen.delete(k); };
   const clearSel = () => { selected.clear(); unseen.clear(); };
   // Server mode: rows an action took away, until the next page comes (the page on show still has them meanwhile)
@@ -579,7 +597,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A row the table has now, and that no action has taken away
   const has = (k: string) => byKey.has(k) && !gone.has(k);
   // Server mode: the page's rows, less any an action has taken away
-  const pageRows = () => rows.filter((r) => !gone.has(keyOf(r)));
+  const pageRows = () => live.filter((r) => !gone.has(keyOf(r)));
   // A row on the page on show (and not taken away): what a row's menu needs
   const onShow = (k: string) => has(k) && shownIds.includes(k);
   // Selects a row the table has; never stores nothing (an id with no row is left alone)
@@ -816,6 +834,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // keys are 0, for the next level or the tie-break to decide
   const kindOrder = (x: number | bigint | string, y: number | bigint | string) => (typeof x === 'string' ? 1 : 0) - (typeof y === 'string' ? 1 : 0);
   const compare = (x: number | bigint | string, y: number | bigint | string) => (x < y ? -1 : y < x ? 1 : 0);
+  // In a list of keys with numbers in it, text that reads as a number ('1200', ' 30 ') counts as that number, so it
+  // sorts among the numbers (as < compared them in 0.2.0); only other text goes after them. Keys that are all text
+  // stay text, so '10' and '9' sort as text, as in 0.2.0
+  type Key = number | bigint | string | null;
+  const asNumbers = (keys: Key[]): Key[] => {
+    if (!keys.some((k) => typeof k === 'number' || typeof k === 'bigint')) return keys;
+    return keys.map((k) => { if (typeof k !== 'string' || !k.trim()) return k; const n = Number(k); return Number.isFinite(n) ? n : k; });
+  };
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (isList(v) && emptyList(v));
   const emptyList = (v: unknown[]) => { try { return !v.length; } catch { return false; } };
@@ -831,7 +857,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let entries: Entry[] = [];
   let entriesFor = -1;
   const allEntries = () => {
-    if (entriesFor !== dataVersion) { entries = rows.map((row) => ({ row, text: searchText(row) })); entriesFor = dataVersion; }
+    if (entriesFor !== dataVersion) { entries = live.map((row) => ({ row, text: searchText(row) })); entriesFor = dataVersion; }
     return entries;
   };
   // The last few sort orders are kept, so flipping between two sorts doesn't sort again
@@ -855,11 +881,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       return { dir, val: (r: Row) => comparable(col?.sortValue ? own(r) : (() => { const v = read(r, key); return missing(v) ? null : rank ? ranked(v) : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); })()) };
     });
     const list = allEntries();
-    const keys = levels.map((l) => list.map((e) => l.val(e.row)));
+    const keys = levels.map((l) => asNumbers(list.map((e) => l.val(e.row))));
     const dirs = levels.map((l) => l.dir);
     // No date is null, not 0: those rows go last
     const dates = dateKey ? list.map((e) => dateSort(read(e.row, dateKey), dateKey)) : null;
-    const ids = list.map((e) => comparable(read(e.row, 'id')));
+    const ids = asNumbers(list.map((e) => comparable(read(e.row, 'id'))));
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
@@ -1512,7 +1538,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         ${chosen}${pageRows().length && !failed ? item('page', esc(L.currentPage), pageRows().length) : ''}${config.onExport ? `${item('view', esc(L.currentView), total)}${item('all', esc(L.allRows(plural)))}` : ''}`;
     }
     return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
-      ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), rows.length)}`;
+      ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), live.length)}`;
   }
 
   // The CSV: the columns on show, in their order, with dates in ISO 8601 and values as stored
@@ -1567,7 +1593,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // The selected rows: all of them (whatever the filters show), in the table's order
     const out = which === 'selected' ? (source ? selectedRows() : sortedEntries().filter((e) => selected.has(keyOf(e.row))).map((e) => e.row))
       : which === 'page' ? pageRows()
-      : which === 'view' ? results().slice() : rows.slice();
+      : which === 'view' ? results().slice() : live.slice();
     const csv = toCsv(out);
     if (config.onExport) config.onExport(csv, out, request);
     else {
@@ -2166,7 +2192,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setRows(next: Row[]) {
       if (source) { load(true); render(); return; }
       rows = next;
-      idsChecked = false;
+      warnedLeftOut = warnedTwice = false;
       reindex();
       // Keep the selection of rows that are still there, as their new objects
       repoint();

@@ -1034,7 +1034,7 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
     const o = got.out;
-    expect(o.mounted === '1,2,3' && o.rows === 3, `mounted ${o.mounted}, getRows ${o.rows}`);
+    expect(o.mounted === '1,2,3' && o.rows === 7, `mounted ${o.mounted}, getRows ${o.rows} (the app's own list, all of it)`);
     expect(o.all === '[1,2,"3"]' && o.again === o.all, `select-all ${o.all}, again ${o.again}`);
     expect(o.odd === '[2]', `setSelection skips an id that can't be text: ${o.odd}`);
     expect(o.kept === '[1,2,"3"]' && o.keptRows, `setRows with fresh copies keeps the selection: ${o.kept} (${o.keptRows})`);
@@ -1083,7 +1083,7 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error, got.error);
     const bad = [(got.out.up !== '1,2,3,4,5' || got.out.down !== '1,2,3,4,5') && `equal Dates: up ${got.out.up}, down ${got.out.down}`,
-      !got.out.orders.every((o) => o === '2,5,3,1,4') && `mixed keys: ${got.out.orders.join(' / ')}`].filter(Boolean);
+      !got.out.orders.every((o) => o === '2,3,5,1,4') && `mixed keys: ${got.out.orders.join(' / ')}`].filter(Boolean);
     expect(!bad.length, bad.join('; '));
   });
   await check('an action whose done hook throws still finishes: a plain message, the redraw, and one log', async () => {
@@ -1138,7 +1138,7 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
     const w = got.logged.warn;
-    const bad = [!(got.out.after === '2,3' && got.out.kept === 2) && JSON.stringify(got.out),
+    const bad = [!(got.out.after === '2,3' && got.out.kept === 3) && JSON.stringify(got.out),
       w.filter((x) => x.includes('left out 1 row')).length !== 1 && 'left-out warnings',
       w.filter((x) => x.includes('rows share the id "1"; ids must be unique')).length !== 1 && 'duplicate warnings',
       w.filter((x) => x.includes('rows share the id "undefined"')).length !== 1 && 'missing ids'].filter(Boolean);
@@ -1157,13 +1157,66 @@ async function until(fn, ms = 3000) {
     expect(got.out.mount <= 3 && got.out.later <= 6, `reads: ${JSON.stringify(got.out)}`);
     expect(got.logged.warn.filter((x) => x.includes('column "at" has values that aren\'t dates')).length === 1, got.logged.warn.join(' | '));
   });
-  await check('numbers stay above text in both directions', async () => {
+  await check('text that isn\'t a number stays below numbers in both directions', async () => {
     const got = await small('Kinds', `() => [{ id: 1, name: 'A', m: 'a' }, { id: 2, name: 'B', m: 9 }, { id: 3, name: 'C', m: '9' }, { id: 4, name: 'D', m: 'a' }, { id: 5, name: 'E', m: 10 }]`,
       `{ columns: [{ key: 'name', label: 'Name' }, { key: 'm', label: 'M' }] }`, `
       const by = (dir) => { t.setState({ sort: [{ key: 'm', dir }] }); return ids(); };
       return { up: by(1), down: by(-1) };
     `);
-    expect(!got.error && got.out.up === '2,5,3,1,4' && got.out.down === '5,2,1,4,3', JSON.stringify(got.out));
+    // 9 and '9' are the same number, so they fall to the id
+    expect(!got.error && got.out.up === '2,3,5,1,4' && got.out.down === '5,2,3,1,4', JSON.stringify(got.out));
+  });
+  await check('text that reads as a number sorts among the numbers, both ways; other text stays last', async () => {
+    const got = await small('Numeric text', `() => [{ id: 1, name: 'A', m: 50 }, { id: 2, name: 'B', m: '1200' }, { id: 3, name: 'C', m: 900 }, { id: 4, name: 'D', m: ' 30 ' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'm', label: 'M' }] }`, `
+      const by = (dir) => { t.setState({ sort: [{ key: 'm', dir }] }); return ids(); };
+      const out = { up: by(1), down: by(-1) };
+      t.setRows([...make(), { id: 5, name: 'E', m: 'N/A' }]);
+      out.upNA = by(1); out.downNA = by(-1);
+      return out;
+    `);
+    expect(!got.error, got.error);
+    const o = got.out;
+    expect(o.up === '4,1,3,2' && o.down === '2,3,1,4' && o.upNA === '4,1,3,2,5' && o.downNA === '2,3,1,4,5', JSON.stringify(o));
+  });
+  await check('an action that makes a selected row\'s id unreadable unselects it; getSelection has no undefined', async () => {
+    const got = await small('Id goes bad', `() => [{ id: 1, name: 'A' }, { id: 2, name: 'B' }, { id: 3, name: 'C' }]`,
+      `{ actions: [{ id: 'spoil', label: 'Spoil', icon: 'check', apply: (rs) => { rs.forEach((r) => Object.defineProperty(r, 'id', { get() { throw new Error('id'); } })); }, done: () => 'spoilt' }] }`, `
+      t.setSelection([1, 2]);
+      el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+      document.querySelector('[data-dt-menu] [data-dt-do="spoil"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      return { sel: JSON.stringify(t.getSelection()), rows: ids() };
+    `);
+    expect(!got.error && got.out.sel === '[2]' && got.out.rows === '2,3', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
+  });
+  await check('push and refresh() after a row was left out: the pushed row shows, and getRows is the app\'s own list', async () => {
+    const got = await small('Push', `() => [{ id: 1, name: 'A' }, null]`, '{}', `
+      // The app's own list, given with setRows and changed in place
+      const list = [{ id: 1, name: 'A' }, null];
+      t.setRows(list);
+      list.push({ id: 3, name: 'C' });
+      t.refresh();
+      return { same: t.getRows() === list, rows: ids() };
+    `);
+    expect(!got.error && got.out.same && got.out.rows === '1,3', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
+  });
+  await check('an id that goes bad between indexes keeps its key: no duplicate data-dt-row, and the menu opens on the right row', async () => {
+    const got = await small('Stale ids', `() => {
+      const r = { name: 'C' }; let bad = false; window.__spoil = () => { bad = true; };
+      Object.defineProperty(r, 'id', { enumerable: true, get() { if (bad) throw new Error('id'); return 3; } });
+      return [{ id: 1, name: 'A' }, { name: 'NoId' }, r];
+    }`, '{}', `
+      try {
+        window.__spoil();
+        t.setState({ sort: [{ key: 'name', dir: -1 }] });
+        const keys = [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow);
+        el.querySelector('[data-dt-body] [data-dt-row="3"]')?.click();
+        const heading = el.querySelector('[data-dt-menu] .dt-menu-heading')?.textContent;
+        return { keys: keys.join(), unique: new Set(keys).size === keys.length, heading };
+      } finally { delete window.__spoil; }
+    `);
+    expect(!got.error && got.out.unique && got.out.heading === 'C', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
   });
   await check('a dots filter with the option "constructor" gets the grey dot', async () => {
     const got = await small('Dots', `() => [{ id: 1, name: 'A', s: 'constructor' }, { id: 2, name: 'B', s: 'High' }]`,

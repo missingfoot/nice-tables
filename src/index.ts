@@ -1,7 +1,7 @@
 // nice-tables: one config-driven table. mountTable() puts a table in an element; mountTableTabs() puts several
 // behind folder tabs, loading each the first time its tab is picked. Both return a function that takes it away again.
 
-import { fillTable, keptRows, type TableConfig, type TableInstance } from './engine';
+import { countRows, fillTable, type TableConfig, type TableInstance } from './engine';
 import type { Labels } from './labels';
 import { tableMarkup, uniqueId } from './markup';
 
@@ -52,7 +52,7 @@ export type TableTab = {
 function asTab(t: TableTab | TableConfig): TableTab {
   if ('load' in t) return t;
   const name = t.name ?? t.noun[1].charAt(0).toUpperCase() + t.noun[1].slice(1);
-  return { name, count: t.rows ? keptRows(t.rows).length : undefined, load: () => t };
+  return { name, count: t.rows ? countRows(t.rows) : undefined, load: () => t };
 }
 
 export type TableTabsOptions = {
@@ -136,7 +136,7 @@ export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): Ta
     const count = tabList[i].querySelector('.dt-ftab-count')!;
     // A server-mode table's count isn't known up front: give the tab a count to show one. The table's own rows, less
     // any it left out
-    if (tabs[i].count === undefined && config.rows) count.textContent = String(current.getRows().length);
+    if (tabs[i].count === undefined && config.rows) count.textContent = String(countRows(current.getRows()));
   };
 
   // A tab swaps in its data, on fresh markup
