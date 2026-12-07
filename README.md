@@ -126,7 +126,7 @@ Each element gets a React root of its own in its cell, unmounted when the cell i
 | `clearSelection()` | Selects nothing. |
 | `getViews()` | The saved views after All, as `SavedView`s. |
 | `setViews(views)` | Replaces them. The table stays on the same view if it's still there, else goes to All. |
-| `refresh()` | Draws the table again, after changing rows in place, say. |
+| `refresh()` | Draws the table again. Call it after changing rows in place, outside an action: the table keeps each row's search text and sort order until it's told the rows changed. |
 | `destroy()` | Removes the table. Calling the instance does the same. |
 | `root` | The table's element (class `dt`). |
 
@@ -218,6 +218,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `onSelectionChange` | `(ids: Id[], rows: Row[]) => void` | After rows are selected or unselected. Optional. |
 | `onViewsChange` | `(views: SavedView[]) => void` | After a view is added, saved, renamed or deleted. Optional. |
 | `onRowClick` | `(row: Row, event: MouseEvent) => void` | A click on a row or card, anywhere but its checkbox, buttons, links and fields. Optional. |
+| `searchDelay` | `number` | How long the search waits after a key is typed before it searches, in milliseconds. Default 120. `0` searches on every key. Emptying the box always applies at once. |
 | `pageSize` | `number` | Rows on a page. Default 25. |
 | `pageSizes` | `number[]` | Page sizes to choose from in the pages menu (the "Page 1 of 3" button), like `[25, 50, 100]`. Left out, there's no choice. |
 | `locale` | `string` | The locale for dates (and the number and currency cells). Default `'en-GB'`. |
@@ -441,6 +442,26 @@ Set them on the elements themselves, not only on an ancestor such as `:root`: th
 
 The table has a fixed height of 600px, so filter chips and the selection bar take room from the rows rather than making the box jump. Change it with `.dt { height: … }`. Every class starts with `dt-`, and the stylesheet carries a small reset of its own (margins, padding, box sizing, button styles) so most page styles don't leak in.
 
+## Big tables
+
+The table is made for tens of thousands of rows in the browser. It works out each row's search text once, and again only when the rows change (`setRows`, an action, `refresh()`). It sorts once for each sort order and keeps the last few, so flipping between two sorts doesn't sort again. It keeps the last result too: typing more of a search only looks through the rows that matched before, and a click that changes neither the search, the filters nor the sort (ticking a row, turning a page) doesn't look through the rows at all. Searching waits for a short pause in the typing (`searchDelay`).
+
+So if you change rows in place, outside an action's `apply`, call `refresh()` afterwards, or give the table new rows with `setRows`.
+
+With 50,000 rows (headless Chromium, median of 7 runs; `npm run bench`; your numbers will differ):
+
+| | 0.1 | Now |
+| --- | --- | --- |
+| Typing "lauren" (6 keys, all together) | 134 ms | 52 ms |
+| One key | 17 ms | 9 ms |
+| Clearing the search | 39 ms | 12 ms |
+| Sorting by a column, the first time | 89 ms | 61 ms |
+| Sorting by a column again | 65 ms | 13 ms |
+| Ticking a row | 47 ms | 5 ms |
+| Next page | 46 ms | 7 ms |
+
+The bench searches on every key (`searchDelay: 0`) so it measures the work, not the pause. For far more rows than this, or rows that live on a server, see [Server mode](#server-mode).
+
 ## Development
 
 ```sh
@@ -449,6 +470,7 @@ npm run dev        # the demo, with Vite
 npm run build      # dist/: ESM, type declarations and style.css
 npm run typecheck
 npm test           # type-check, build, build the demo and run the Playwright smoke test
+npm run bench      # times searching, sorting, selecting and paging 50,000 rows
 ```
 
 The smoke test needs Playwright and Chromium already installed (it calls `require('playwright')`).

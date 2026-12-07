@@ -26,6 +26,13 @@ async function check(name, fn) {
   catch (e) { results.push([false, name]); console.log(`  FAIL  ${name}\n        ${String(e.message || e).split('\n')[0]}`); }
 }
 function expect(ok, msg) { if (!ok) throw new Error(msg); }
+// Waits (up to 3s) until fn gives something truthy, and returns the last thing it gave. For the search's pause
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  let v = await fn();
+  while (!v && Date.now() < end) { await new Promise((r) => setTimeout(r, 30)); v = await fn(); }
+  return v;
+}
 
 (async () => {
   if (!fs.existsSync(path.join(dir, 'index.html'))) { console.error('demo-dist is missing: run `npm run demo:build` first'); process.exit(1); }
@@ -52,12 +59,47 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
 
   await check('search narrows the rows', async () => {
     await single.locator('[data-dt-search]').fill('Lauren');
+    // Searching waits for a pause in the typing (120ms)
+    expect(await rows(single).count() === 25, 'searched before the pause');
+    await until(async () => (await rows(single).count()) < 25);
     const n = await rows(single).count();
     expect(n > 0 && n < 25, `expected some but fewer rows, got ${n}`);
     const names = await single.locator('[data-dt-body] .dt-name > span:last-child').allTextContents();
     expect(names.every((x) => x.includes('Lauren')), `a row without Lauren: ${names.join(', ')}`);
     await single.locator('[data-dt-search-x]').first().click();
     expect(await rows(single).count() === 25, 'clearing the search did not bring the rows back');
+  });
+
+  await check('a search typed a letter at a time matches the same search typed at once', async () => {
+    const box = single.locator('[data-dt-search]');
+    const after = async (q) => {
+      await box.fill(q);
+      await page.waitForTimeout(250);   // past the search's pause
+      return range(single).textContent();
+    };
+    const direct = {};
+    for (const q of ['an', 'ann', 'a']) { await box.fill(''); direct[q] = await after(q); }
+    await box.fill('');
+    // Typing more narrows what matched before; deleting widens again
+    const typed = {};
+    for (const q of ['a', 'an', 'ann', 'an', 'a']) typed[q] = await after(q);
+    for (const q of ['a', 'an', 'ann']) expect(typed[q] === direct[q], `"${q}": ${typed[q]} typed, ${direct[q]} at once`);
+    await single.locator('[data-dt-search-x]').first().click();
+    expect(await range(single).textContent() === '1–25 of 64', 'clearing did not bring all rows back');
+  });
+
+  await check('sorting by a header, then another, then back gives the same order', async () => {
+    const names = () => single.locator('[data-dt-body] .dt-name > span:last-child').allTextContents();
+    const before = await names();
+    await single.locator('[data-dt-sort="name"]').click();
+    const byName = await names();
+    expect(byName.join() === [...byName].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(), `not in name order: ${byName.join(', ')}`);
+    await single.locator('[data-dt-sort="received"]').click();
+    await single.locator('[data-dt-sort="name"]').click();
+    expect((await names()).join() === byName.join(), 'second sort by name differs from the first');
+    // Back to the view's sort (received, newest first)
+    await single.locator('[data-dt-sort="received"]').click();
+    expect((await names()).join() === before.join(), 'the view\'s order did not come back');
   });
 
   await check('ticking a value in Filters adds a chip', async () => {
@@ -348,6 +390,7 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     expect(await rows(t).count() === 25, 'not 25 rows');
     expect(await range(t).textContent() === '1–25 of 38', `range was "${await range(t).textContent()}"`);
     await t.locator('[data-dt-search]').fill('sign-in');
+    await until(async () => (await rows(t).count()) < 25);
     const n = await rows(t).count();
     expect(n > 0 && n < 25, `search gave ${n} rows`);
     await t.locator('[data-dt-search-x]').first().click();

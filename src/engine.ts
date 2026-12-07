@@ -129,6 +129,9 @@ export type TableConfig = {
   actions: Action[];
   /** Export hands the CSV here instead of downloading it as a file */
   onExport?: (csv: string, rows: Row[]) => void;
+  /** How long to wait after a key is typed in the search box before searching, in milliseconds (default 120).
+   *  0 searches on every key. Emptying the box always applies at once */
+  searchDelay?: number;
   /** Rows on a page (default 25) */
   pageSize?: number;
   /** Page sizes to choose from in the pages menu, like [25, 50, 100]. Left out, there's no choice */
@@ -202,7 +205,7 @@ export type TableInstance = {
   /** The saved views after All */
   getViews(): SavedView[];
   setViews(views: SavedView[]): void;
-  /** Draws the table again (after changing rows in place, say) */
+  /** Draws the table again. Call it after changing rows in place (outside an action), so search and sort see the change */
   refresh(): void;
   /** The table's root element (the one with class "dt") */
   root: HTMLElement;
@@ -251,6 +254,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const L: Labels = { ...defaultLabels, ...config.labels };
   const plural = noun[1];
   let pageSize = Math.max(1, config.pageSize ?? 25);
+  const searchDelay = Math.max(0, config.searchDelay ?? 120);
+  let searchTimer = 0;
   // One formatter, made once: building a new one for every cell is slow
   const dayMonth = new Intl.DateTimeFormat(config.locale ?? 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const fmt = (t: number) => dayMonth.format(t);
@@ -258,7 +263,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
   const keyOf = (r: Row) => String(r.id);
   let byKey = new Map<string, Row>();
-  const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); };
+  // Bumped whenever the rows change, so what's worked out from them (search text, sort order, results) is redone
+  let dataVersion = 0;
+  const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; };
   reindex();
 
   // Date presets, as [start, end] days, both included
@@ -542,28 +549,72 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
   const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v ?? '');
 
-  function results() {
-    const q = state.search.trim().toLowerCase();
-    const dr = dateRange(state.dates);
-    const conds = activeKeys().map((k) => [k, state.filters[k]] as const);
-    const out = rows.filter((r) => {
-      if (q && !searchText(r).includes(q)) return false;
-      if (dr && dateKey && ((r[dateKey] as number) < dr[0] || (r[dateKey] as number) > dr[1])) return false;
-      return conds.every(([k, c]) => matches(r, k, c));
-    });
-    // Each sort level breaks the ties of the one before
+  // For speed on big tables, a few things are worked out once and kept until the rows change: each row's search text,
+  // the rows in sorted order (sorted once per sort, each row's sort keys looked up once), and the last result, so
+  // typing more of a search only looks through what matched before
+  type Entry = { row: Row; text: string };
+  let entries: Entry[] = [];
+  let entriesFor = -1;
+  const allEntries = () => {
+    if (entriesFor !== dataVersion) { entries = rows.map((row) => ({ row, text: searchText(row) })); entriesFor = dataVersion; }
+    return entries;
+  };
+  // The last few sort orders are kept, so flipping between two sorts doesn't sort again
+  let sortCache = new Map<string, Entry[]>();
+  let sortedFor = '';
+  function sortedEntries() {
+    const key = `${dataVersion}|${JSON.stringify(state.sort)}`;
+    sortedFor = key;
+    const hit = sortCache.get(key);
+    if (hit) return hit;
+    if (!sortCache.keys().next().value?.startsWith(`${dataVersion}|`)) sortCache = new Map();
+    // Each sort level breaks the ties of the one before; then the newest first (or by id)
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
       return { dir, val: (r: Row) => (col?.sortValue ? col.sortValue(r) : rank ? rank[String(r[key])] ?? 99 : sortable(r[key])) };
     });
-    return out.sort((a, b) => {
-      for (const { dir, val } of levels) {
-        const x = val(a), y = val(b);
-        if (x !== y) return (x < y ? -1 : 1) * dir;
+    const list = allEntries();
+    const keys = levels.map((l) => list.map((e) => l.val(e.row)));
+    const dirs = levels.map((l) => l.dir);
+    const dates = dateKey ? list.map((e) => e.row[dateKey] as number) : null;
+    const order = list.map((_, i) => i).sort((i, j) => {
+      for (let l = 0; l < keys.length; l++) {
+        const x = keys[l][i], y = keys[l][j];
+        if (x !== y) return (x < y ? -1 : 1) * dirs[l];
       }
-      return dateKey ? (b[dateKey] as number) - (a[dateKey] as number) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      if (dates) return dates[j] - dates[i];
+      const a = list[i].row.id, b = list[j].row.id;
+      return a < b ? -1 : a > b ? 1 : 0;
     });
+    const out = order.map((i) => list[i]);
+    if (sortCache.size >= 4) sortCache.delete(sortCache.keys().next().value!);
+    sortCache.set(key, out);
+    return out;
+  }
+  let last: { base: string; q: string; found: Entry[]; rows: Row[] } | null = null;
+  /** The rows the search, filters and dates let through, in order. Kept between calls: don't change the list */
+  function results(): Row[] {
+    const q = state.search.trim().toLowerCase();
+    const dr = dateRange(state.dates);
+    const conds = activeKeys().map((k) => [k, state.filters[k]] as const);
+    const from = sortedEntries();
+    const base = `${sortedFor}|${dr ? dr.map(String) : ''}|${JSON.stringify(conds)}`;
+    if (last && last.base === base && last.q === q) return last.rows;
+    let found: Entry[];
+    if (last && last.base === base && q.includes(last.q)) {
+      // A longer search: only what matched the shorter one can match this
+      found = last.found.filter((e) => e.text.includes(q));
+    } else {
+      found = from.filter((e) => {
+        if (q && !e.text.includes(q)) return false;
+        const r = e.row;
+        if (dr && dateKey && ((r[dateKey] as number) < dr[0] || (r[dateKey] as number) > dr[1])) return false;
+        return conds.every(([k, c]) => matches(r, k, c));
+      });
+    }
+    last = { base, q, found, rows: found.map((e) => e.row) };
+    return last.rows;
   }
 
   // Cards on a narrow table, rows on a wide one, unless the visitor picks
@@ -598,6 +649,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     { id: 'frozen', label: L.resetFrozen },
   ] as const;
   const changedParts = () => parts.filter((p) => JSON.stringify(state[p.id]) !== JSON.stringify(views[activeView].state[p.id]));
+  // Whether the table differs from its view. Saved views' states are never changed in place, so their text is kept
+  const keyCache = new WeakMap<object, string>();
+  const viewKey = (s: object) => { let k = keyCache.get(s); if (k === undefined) keyCache.set(s, (k = JSON.stringify(s))); return k; };
+  let stateKey = '';
+  const isDirty = () => stateKey !== viewKey(views[activeView].state);
   // A column dragged to a width (or given one) keeps it, and long values in it end in "…". Numbers and money sit right
   const cellAttr = (c: Column) => {
     const w = state.widths[c.key] ?? c.width;
@@ -607,6 +663,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
 
   function render() {
+    stateKey = JSON.stringify(state);
     const all = results();
     const pages = Math.max(1, Math.ceil(all.length / pageSize));
     page = Math.min(page, pages - 1);
@@ -674,7 +731,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       </div>` : '';
 
     // Saved views: Add view only appears once the table differs from the current view, since there's nothing new to save until then
-    const dirty = JSON.stringify(state) !== JSON.stringify(views[activeView]?.state);
+    const dirty = isDirty();
     const nameForm = (value = '') => `<form class="dt-view-form" data-dt-view-form><input type="text" maxlength="24" placeholder="${esc(L.viewName)}" aria-label="${esc(L.viewName)}" data-dt-view-name value="${esc(value)}" /><button type="submit">${esc(L.save)}</button></form>`;
     viewsEl.innerHTML = views.map((v, i) => naming === i ? nameForm(v.name)
       : `<button type="button" class="dt-view${i === activeView ? ' is-active' : ''}" data-dt-view="${i}" aria-pressed="${i === activeView}"${i === activeView ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${esc(v.name)}${i === activeView && dirty ? '<span class="dt-view-dot" title="${esc(L.changed)}"></span>' : ''}</button>`).join('') +
@@ -705,6 +762,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       root.setAttribute('aria-busy', 'true');
       try {
         await a.apply(picked, option);
+        reindex();   // it may have changed the rows in place
       } catch (err) {
         console.error(err);
         say(L.actionFailed(a.label));
@@ -937,7 +995,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // The menu for the view you're on. All is the default, so it can't be renamed, deleted or overwritten,
   // only reset; it has no menu at all until something's changed
   function viewOptions() {
-    const dirty = JSON.stringify(state) !== JSON.stringify(views[activeView].state);
+    stateKey = JSON.stringify(state);
+    const dirty = isDirty();
     const fixed = activeView === 0;
     const items = [
       dirty && !fixed ? `<button type="button" class="dt-opt" data-dt-view-save>${icon.check}<span>${esc(L.saveChanges)}</span></button>` : '',
@@ -988,7 +1047,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }
   function exportRows(which: string) {
-    const out = which === 'selected' ? results().filter((r) => selected.has(keyOf(r))) : which === 'view' ? results() : rows;
+    const out = which === 'selected' ? results().filter((r) => selected.has(keyOf(r))) : which === 'view' ? results().slice() : rows.slice();
     const csv = toCsv(out);
     if (config.onExport) config.onExport(csv, out);
     else {
@@ -1387,7 +1446,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   root.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
-    if (t === searchInput) { state.search = t.value; page = 0; render(); }
+    // Searching waits for a pause in the typing (searchDelay), so a big table doesn't redraw on every key
+    if (t === searchInput) {
+      clearTimeout(searchTimer);
+      const go = () => { state.search = t.value; page = 0; render(); };
+      if (searchDelay > 0 && t.value) searchTimer = window.setTimeout(go, searchDelay);
+      else go();
+    }
     if (t.matches('.dt-dates input')) t.toggleAttribute('data-empty', !t.value);
     // Menu searches redraw just their list, so the box keeps focus
     const swap = (selector: string, html: string) => {
@@ -1494,19 +1559,22 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     resized();
   }) : null;
   watch?.observe(root);
-  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); tidy(); });
+  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); clearTimeout(searchTimer); tidy(); });
 
   // Telling the app: after each draw, whatever changed since the last time (not on the first draw)
   const publicState = (): TableState => ({ ...copy(state), page, pageSize, view: views[activeView].name });
   const publicViews = (): SavedView[] => views.slice(1).map((v) => ({ name: v.name, state: copy(v.state) }));
   let told: { state: string; selection: string; views: string } | null = null;
   function notify() {
-    const st = publicState();
-    const now = { state: JSON.stringify(st), selection: [...selected.keys()].join('\u0000'), views: JSON.stringify(publicViews()) };
+    const now = {
+      state: `${stateKey}|${page}|${pageSize}|${views[activeView].name}`,
+      selection: [...selected.keys()].join('\u0000'),
+      views: views.slice(1).map((v) => `${v.name}\u0000${viewKey(v.state)}`).join('\u0001'),
+    };
     const was = told;
     told = now;
     if (!was) return;
-    if (now.state !== was.state) config.onStateChange?.(st);
+    if (now.state !== was.state) config.onStateChange?.(publicState());
     if (now.selection !== was.selection) config.onSelectionChange?.([...selected.values()].map((r) => r.id), [...selected.values()]);
     if (now.views !== was.views) config.onViewsChange?.(publicViews());
   }
@@ -1528,6 +1596,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     getRows: () => rows,
     getState: publicState,
     setState(input: TableStateInput) {
+      clearTimeout(searchTimer);
       if (input.view !== undefined) {
         const i = views.findIndex((v) => v.name === input.view);
         if (i >= 0) { activeView = i; state = copy(views[i].state); page = 0; }
@@ -1557,7 +1626,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       activeView = Math.max(0, views.findIndex((v) => v.name === current));
       render();
     },
-    refresh: () => render(),
+    refresh() { reindex(); render(); },
   });
   return instance;
 }

@@ -5,7 +5,7 @@ import { mountTable, type TableConfig } from '../src/index';
 import { bigRows, bigPractices, bigStatuses, bigUrgencies } from './data/big';
 import { day, today } from './data/shared';
 
-const config = {
+const config: TableConfig = {
   noun: ['referral', 'referrals'],
   title: 'name',
   avatar: 'circle',
@@ -32,9 +32,9 @@ const config = {
   views: [],
   card: { sub: (r) => String(r.practice), badges: (r) => [String(r.status)] },
   actions: [],
-  // Read by newer versions only: apply each keystroke at once, so the time measured is the work, not the wait
+  // Apply each keystroke at once, so the time measured is the work, not the wait
   searchDelay: 0,
-} as TableConfig;
+};
 
 const el = document.getElementById('table')!;
 mountTable(el, config);
@@ -53,6 +53,10 @@ async function run() {
   await new Promise((r) => setTimeout(r, 300));
   const out: Record<string, number> = {};
   const runs = 7;
+  // Warm up the sorting code on another column, so "first time" below is name's first sort, not the code's
+  $<HTMLButtonElement>('[data-dt-sort="practice"]').click();
+  $<HTMLButtonElement>('[data-dt-sort="received"]').click();
+  $<HTMLButtonElement>('[data-dt-sort="received"]').click();
   const search: number[] = [], keystroke: number[] = [], sort: number[] = [], select: number[] = [], page: number[] = [], clear: number[] = [];
   for (let i = 0; i < runs; i++) {
     // Typing "lauren" a letter at a time, each one filtering all 50,000 rows
@@ -73,7 +77,8 @@ async function run() {
   out['type "lauren" (6 keystrokes, total)'] = round(median(search));
   out['one keystroke (median)'] = round(median(keystroke));
   out['clear the search'] = round(median(clear));
-  out['sort by a header'] = round(median(sort));
+  out['sort by a header, first time'] = round(sort[0]);
+  out['sort by a header (median)'] = round(median(sort));
   out['tick a row'] = round(median(select));
   out['next page'] = round(median(page));
   (window as unknown as { benchResult: unknown }).benchResult = out;
