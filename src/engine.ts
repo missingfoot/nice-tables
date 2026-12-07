@@ -341,20 +341,26 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const read = (r: Row, key: string): Value => {
     try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, undefined, 'nothing'); }
   };
-  // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row. An id that can't be
-  // turned into text gets a key of its own (and the console says so, once)
-  const odd = new WeakMap<object, string>();
-  let oddCount = 0;
-  const keyOf = (r: Row): string => {
-    try { return String(r.id); } catch (err) {
-      let k = odd.get(r);
-      if (k === undefined) {
-        odd.set(r, (k = `\u0000row${oddCount++}`));
-        guard('turning a row\'s id into text', () => { throw err; }, undefined, 'a key of its own');
-      }
-      return k;
+  // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row
+  const keyOf = (r: Row) => String(r.id);
+  // The rows the table takes (at mount and in setRows): each must be an object whose id can be turned into text.
+  // Others (null, an id getter that throws, an id with no toString) are left out, and the console says how many.
+  // The same list comes back when every row is fine
+  const usable = (list: Row[]): Row[] => {
+    let out: Row[] | null = null;
+    for (let i = 0; i < list.length; i++) {
+      let r: Row | null | undefined;
+      let ok = false;
+      try { r = list[i]; ok = r !== null && (typeof r === 'object' || typeof r === 'function'); if (ok) String(r!.id); } catch { ok = false; }
+      if (!ok && !out) out = list.slice(0, i);
+      else if (ok && out) out.push(r!);
     }
+    if (!out) return list;
+    const n = list.length - out.length;
+    console.warn(`nice-tables: left out ${n} ${n === 1 ? 'row' : 'rows'} that ${n === 1 ? "isn't an object" : "aren't objects"} with an id that can be turned into text (see README: Rows)`);
+    return out;
   };
+  rows = usable(rows);
   // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
   // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
   // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
@@ -569,7 +575,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   const many = (n: number) => L.count(n, noun);
   const byId = (key: string) => byKey.get(key)!;
-  const nameOf = (r: Row) => { try { return String(read(r, title)); } catch { return ''; } };
+  const nameOf = (r: Row) => { const v = read(r, title); try { return v === null || v === undefined ? '' : String(v); } catch { return ''; } };
 
   // Shown columns, frozen ones first
   const colOf = (key: string) => columns.find((c) => c.key === key)!;
@@ -580,7 +586,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
 
   // Only the config's own keys: 'constructor' or 'toString' isn't a tone
-  const toneOf = (v: string) => (Object.hasOwn(tone, v) ? tone[v] : 'grey');
+  const toneOf = (v: string) => (Object.hasOwn(tone, v) ? tone[v] ?? 'grey' : 'grey');
   const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
@@ -740,7 +746,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const t = dateAt(v, key);
     // Not a date: text is found as it is; anything else (NaN, true, a list, a dayjs object) has nothing to find, as
     // the cell shows a dash for it
-    if (!Number.isFinite(t)) return typeof v === 'string' ? v : '';
+    // (only in a column the date cell draws: config.date's column without type 'date' keeps 0.2.0's text)
+    if (!Number.isFinite(t)) return colOf(key)?.type === 'date' ? (typeof v === 'string' ? v : '') : typeof v === 'number' ? '' : valueText(v);
     // A relative date ("yesterday") is found by its day and month too
     return `${isoText(t)} ${shownDate(t, key)}${colOf(key)?.dateFormat === 'relative' ? ` ${fmt(t)}` : ''}`;
   };
@@ -755,25 +762,38 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       return Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : Object.prototype.toString.call(v) === '[object Date]' ? dateOf(v) : (v as string | number | null | undefined) ?? '';
     } catch { return ''; }
   };
-  // A sort key the comparison can use. An object is compared as in 0.2.0 (through Symbol.toPrimitive, valueOf or
-  // toString, as < does), so first that's done here: if it throws or gives no primitive (no valueOf or toString, a
-  // revoked Proxy), or the key is a symbol, it's nothing to sort by
-  const comparable = (k: unknown): unknown => {
-    if (k === null || k === undefined || typeof k === 'string' || typeof k === 'number' || typeof k === 'bigint' || typeof k === 'boolean') return k;
-    if (typeof k === 'symbol') return null;
-    const prim = (p: unknown) => p === null || (typeof p !== 'object' && typeof p !== 'function');
-    try {
-      const o = k as Record<PropertyKey, unknown>;
-      const to = o[Symbol.toPrimitive];
-      if (to !== undefined && to !== null) { const p = (to as (h: string) => unknown).call(k, 'number'); return prim(p) && typeof p !== 'symbol' ? k : null; }
-      for (const m of ['valueOf', 'toString']) {
-        const f = o[m];
-        if (typeof f !== 'function') continue;
-        const p = f.call(k);
-        if (prim(p)) return typeof p === 'symbol' ? null : k;
-      }
-    } catch { /* below */ }
-    return null;
+  // A sort key as a number, bigint or text, or null for nothing to sort by. An object becomes what < would compare it
+  // as in 0.2.0 (Symbol.toPrimitive, else valueOf, else toString); one that throws or gives no primitive (no valueOf
+  // or toString, a revoked Proxy) is nothing, and so are symbols, NaN and invalid Dates. true and false are 1 and 0
+  const comparable = (k: unknown): number | bigint | string | null => {
+    let p: unknown = k;
+    if (k !== null && (typeof k === 'object' || typeof k === 'function')) {
+      p = undefined;
+      const prim = (x: unknown) => x === null || (typeof x !== 'object' && typeof x !== 'function');
+      try {
+        const o = k as Record<PropertyKey, unknown>;
+        const to = o[Symbol.toPrimitive];
+        if (to !== undefined && to !== null) { const x = (to as (h: string) => unknown).call(k, 'number'); if (prim(x)) p = x; }
+        else {
+          for (const m of ['valueOf', 'toString']) {
+            const f = o[m];
+            if (typeof f !== 'function') continue;
+            const x = f.call(k);
+            if (prim(x)) { p = x; break; }
+          }
+        }
+      } catch { return null; }
+    }
+    if (typeof p === 'boolean') return Number(p);
+    if (typeof p === 'number') return Number.isNaN(p) ? null : p;
+    return typeof p === 'string' || typeof p === 'bigint' ? p : null;
+  };
+  // Two sort keys in order: numbers (and bigints) as numbers, text as text, and numbers before text, so the order is
+  // the same whichever way round they're met. Equal keys are 0, for the next level or the tie-break to decide
+  const compare = (x: number | bigint | string, y: number | bigint | string) => {
+    const sx = typeof x === 'string', sy = typeof y === 'string';
+    if (sx !== sy) return sx ? 1 : -1;
+    return x < y ? -1 : y < x ? 1 : 0;
   };
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (isList(v) && emptyList(v));
@@ -804,13 +824,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     if (!sortCache.keys().next().value?.startsWith(`${dataVersion}|`)) sortCache = new Map();
     // Each sort level breaks the ties of the one before; then the newest first (or by id)
     const levels = state.sort.map(({ key, dir }) => {
-      const rank = config.rank?.[key];
+      const rank = config.rank && Object.hasOwn(config.rank, key) ? config.rank[key] : undefined;
       const col = colOf(key);
       // A sortValue that throws is nothing to sort by: the row goes last. Whatever it gives is used as in 0.2.0
       const failed = {};
       const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), failed as string | number); return x === failed ? null : sortKey(x); };
       // A rank is looked up by the value's text (String, as in 0.2.0), among the rank's own keys only
-      const ranked = (v: Value) => { let k: string; try { k = String(v); } catch { return null; } return Object.hasOwn(rank!, k) ? rank![k] : 99; };
+      const ranked = (v: Value) => { let k: string; try { k = String(v); } catch { return null; } return Object.hasOwn(rank!, k) ? rank![k] ?? 99 : 99; };
       return { dir, val: (r: Row) => comparable(col?.sortValue ? own(r) : (() => { const v = read(r, key); return missing(v) ? null : rank ? ranked(v) : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); })()) };
     });
     const list = allEntries();
@@ -821,17 +841,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const ids = list.map((e) => comparable(read(e.row, 'id')));
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
-        const x = keys[l][i] as number | null, y = keys[l][j] as number | null;
-        if (x === y) continue;
-        if (x === null || y === null) return x === null ? 1 : -1;
-        return (x < y ? -1 : 1) * dirs[l];
+        const x = keys[l][i], y = keys[l][j];
+        if (x === null || y === null) { if (x === y) continue; return x === null ? 1 : -1; }
+        const c = compare(x, y);
+        if (c) return c * dirs[l];
       }
       if (dates && dates[i] !== dates[j]) {
         const a = dates[i], b = dates[j];
         return a === null ? 1 : b === null ? -1 : b - a;
       }
-      const a = ids[i] as number, b = ids[j] as number;
-      return a < b ? -1 : a > b ? 1 : 0;
+      const a = ids[i], b = ids[j];
+      return a === null || b === null ? (a === b ? 0 : a === null ? 1 : -1) : compare(a, b);
     });
     const out = order.map((i) => list[i]);
     if (sortCache.size >= 4) sortCache.delete(sortCache.keys().next().value!);
@@ -1067,7 +1087,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         reindex();
       }
     }
-    say(`${who} ${a.done(option)}`);
+    // A done hook that throws: a plain message instead, and the table carries on
+    const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'a plain message');
+    say(said ?? L.actionDone(a.label, who));
     if (source && (a.apply || a.removes)) load(true);
     render();
   }
@@ -1258,7 +1280,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const optionRow = (f: Filter, o: string) => {
     const on = condOf(f.key).values.includes(o);
     return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-toggle="${f.key}" data-value="${esc(o)}" aria-pressed="${on}">
-      ${f.dots ? `<span class="dt-dot" data-tone="${tone[o] ?? 'grey'}"></span>` : ''}<span>${esc(o)}</span>${on ? icon.check : ''}</button>`;
+      ${f.dots ? `<span class="dt-dot" data-tone="${toneOf(o)}"></span>` : ''}<span>${esc(o)}</span>${on ? icon.check : ''}</button>`;
   };
   const back = (label: string) => `<button type="button" class="dt-opt dt-back" data-dt-back>${icon.left}<span>${label}</span></button>`;
   const removeRow = (key: string) => `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-unfilter="${key}">${icon.x}<span>${esc(L.removeThisFilter)}</span></button>`;
@@ -2119,7 +2141,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     root,
     setRows(next: Row[]) {
       if (source) { load(true); render(); return; }
-      rows = next;
+      rows = usable(next);
       reindex();
       // Keep the selection of rows that are still there, as their new objects
       repoint();
@@ -2148,7 +2170,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setSelection(ids: Id[]) {
       clearSel();
       for (const id of ids) {
-        const k = String(id);
+        let k: string;
+        try { k = String(id); } catch { continue; }   // an id that can't be text names no row
         // Rows an action has just taken away can't be selected
         if (gone.has(k)) continue;
         if (byKey.has(k)) pick(k);

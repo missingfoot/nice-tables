@@ -931,7 +931,7 @@ async function until(fn, ms = 3000) {
         const rows = [10, 9, 100].map((n, i) => ({ id: i + 1, name: `R${i + 1}`, n, wrap: new Number(n), big: BigInt(n), status: ['Low', 'constructor', 'High'][i],
           tags: i === 0 ? ['urgent', Object.create(null)] : ['calm'], odd: i === 0 ? badIndex : i === 1 ? badLength : ['x'] }));
         Object.defineProperty(rows[1], 'name', { enumerable: true, get() { throw new Error('title'); } });
-        rows.push({ id: Object.create(null), name: 'NoId', n: 50, wrap: new Number(50), big: 50n, status: 'High', tags: [], odd: [] });
+        rows.push({ id: 4, name: 'R4', n: 50, wrap: new Number(50), big: 50n, status: 'High', tags: [], odd: [] });
         window.__ran = 0;
         t = window.demoTables.mountTable(el, {
           name: 'Same', noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0, rows,
@@ -943,7 +943,7 @@ async function until(fn, ms = 3000) {
           actions: [{ id: 'go', label: 'Go', icon: 'check', disabled: (r) => { if (r.n === 10) throw new Error('disabled'); return false; }, apply: (picked) => { window.__ran += picked.length; }, done: () => 'done' }],
           onExport: (text) => { csv = text; },
         });
-        const names = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => (/^\d$/.test(b.dataset.dtRow) ? `R${b.dataset.dtRow}` : 'X'));
+        const names = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => `R${b.dataset.dtRow}`);
         const by = (key, dir = 1) => { t.setState({ sort: [{ key, dir }] }); return names().join(); };
         out.mounted = names().length;
         // R1's tags cell: one tag can't be turned into text, so the cell shows a dash (and says so once), as in 0.2.0
@@ -970,17 +970,18 @@ async function until(fn, ms = 3000) {
         return out;
       } catch (e) { out.error = String(e && e.stack || e); return out; } finally {
         [console.error, console.warn] = was;
+        delete window.__ran;
         try { t?.destroy(); } finally { el.remove(); }
       }
     });
     expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
     expect(got.mounted === 4, `mounted ${got.mounted}`);
-    // n is 10, 9, 100 and 50 (X, the row whose id has no text)
-    expect(got.wrap === 'R2,R1,X,R3', `Number wrappers sort numerically: ${got.wrap}`);
-    expect(got.big === 'R2,R1,X,R3', `bigints sort numerically: ${got.big}`);
-    expect(got.when === 'R3,X,R1,R2', `a sortValue giving Dates sorts by time: ${got.when}`);
-    expect(got.even === 'X,R1,R3,R2', `a sortValue giving booleans puts false first (ties by id): ${got.even}`);
-    expect(got.status === 'X,R3,R1,R2', `rank: 'constructor' isn't ranked, so it goes last (ties by id): ${got.status}`);
+    // n is 10, 9, 100 and 50
+    expect(got.wrap === 'R2,R1,R4,R3', `Number wrappers sort numerically: ${got.wrap}`);
+    expect(got.big === 'R2,R1,R4,R3', `bigints sort numerically: ${got.big}`);
+    expect(got.when === 'R3,R4,R1,R2', `a sortValue giving Dates sorts by time: ${got.when}`);
+    expect(got.even === 'R1,R3,R4,R2', `a sortValue giving booleans puts false first (ties by id): ${got.even}`);
+    expect(got.status === 'R3,R4,R1,R2', `rank: 'constructor' isn't ranked, so it goes last (ties by id): ${got.status}`);
     expect(got.oddFilter === 1 && got.oddSort.split(',').length === 4, `odd lists: filter ${got.oddFilter}, sort ${got.oddSort}`);
     expect(got.tone === 'grey', `tone for 'constructor': ${got.tone}`);
     expect(got.urgent === 'R1' && got.csvUrgent, `urgent: ${got.urgent}, csv ${got.csvUrgent}`);
@@ -988,7 +989,123 @@ async function until(fn, ms = 3000) {
     expect(got.menu1 === 'enabled' && got.menu2 === 'enabled' && got.ran === 2, `menus ${got.menu1}, ${got.menu2}; ran ${got.ran}`);
     const said = (s) => got.logged.filter((l) => l.includes(s)).length;
     expect(said('disabled hook of action "go"') === 1, `the throwing disabled hook is logged once: ${got.logged.join(' | ')}`);
-    expect(said('turning a row\'s id into text') === 1, `the id with no text is logged once: ${got.logged.join(' | ')}`);
+  });
+  // Mounts a small table for one case, with the console caught, and always cleans up
+  const small = (name, rows, extra, body) => page.evaluate(async ({ name, rows, extra, body }) => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    const logged = { error: [], warn: [] };
+    const was = [console.error, console.warn];
+    console.error = (...a) => logged.error.push(String(a[0]));
+    console.warn = (...a) => logged.warn.push(String(a[0]));
+    let t;
+    try {
+      const make = new Function(`return (${rows})`)();
+      const more = new Function(`return (${extra})`)();
+      t = window.demoTables.mountTable(el, { name, noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0, rows: make(),
+        columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {}, ...more });
+      const ids = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow).join();
+      const out = await new Function('t', 'el', 'ids', 'make', `return (async () => { ${body} })()`)(t, el, ids, make);
+      return { out, logged };
+    } catch (e) { return { error: String(e && e.stack || e), logged }; } finally {
+      [console.error, console.warn] = was;
+      try { t?.destroy(); } finally { el.remove(); }
+    }
+  }, { name, rows, extra, body });
+  await check('rows that aren\'t objects with an id that can be text are left out (warned once per load); selection never sees them', async () => {
+    const before = errors.length;
+    const got = await small('Bad rows', `() => {
+      const thrower = { name: 'T' }; Object.defineProperty(thrower, 'id', { get() { throw new Error('id'); } });
+      return [{ id: 1, name: 'A' }, null, { id: Object.create(null), name: 'N' }, thrower, undefined, { id: 2, name: 'B' }, { id: '3', name: 'C' }];
+    }`, '{}', `
+      const out = { mounted: ids(), rows: t.getRows().length };
+      el.querySelector('[data-dt-select-all]').click();
+      out.all = JSON.stringify(t.getSelection());
+      t.setSelection(t.getSelection());
+      out.again = JSON.stringify(t.getSelection());
+      t.setSelection([Object.create(null), 2]);
+      out.odd = JSON.stringify(t.getSelection());
+      t.setSelection([1, 2, '3']);
+      t.setRows(make().map((r) => (r && typeof r === 'object' && ['number', 'string'].includes(typeof Object.getOwnPropertyDescriptor(r, 'id')?.value) ? { ...r } : r)));
+      out.kept = JSON.stringify(t.getSelection());
+      out.keptRows = t.getSelectedRows().every((r) => t.getRows().includes(r));
+      out.nul = [...el.querySelectorAll('[data-dt-row], [data-dt-select]')].some((b) => /\\u0000/.test(b.outerHTML));
+      return out;
+    `);
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    const o = got.out;
+    expect(o.mounted === '1,2,3' && o.rows === 3, `mounted ${o.mounted}, getRows ${o.rows}`);
+    expect(o.all === '[1,2,"3"]' && o.again === o.all, `select-all ${o.all}, again ${o.again}`);
+    expect(o.odd === '[2]', `setSelection skips an id that can't be text: ${o.odd}`);
+    expect(o.kept === '[1,2,"3"]' && o.keptRows, `setRows with fresh copies keeps the selection: ${o.kept} (${o.keptRows})`);
+    expect(!o.nul, 'a made-up key reached the page');
+    const warned = got.logged.warn.filter((w) => w.includes('left out 4 rows'));
+    expect(warned.length === 2 && got.logged.error.length === 0, `one warning per load: ${got.logged.warn.join(' | ')} / errors ${got.logged.error.join(' | ')}`);
+  });
+  await check('a title that can\'t be read, or is missing, gives an empty name: in the cell, the labels and the initials', async () => {
+    const got = await small('Titles', `() => {
+      const r = { id: 1 }; Object.defineProperty(r, 'name', { enumerable: true, get() { throw new Error('title'); } });
+      return [r, { id: 2 }];
+    }`, '{}', `
+      return [...el.querySelectorAll('[data-dt-body] tr')].map((tr) => ({
+        name: tr.querySelector('.dt-name > span:last-child').textContent,
+        box: tr.querySelector('[data-dt-select]').getAttribute('aria-label'),
+        more: tr.querySelector('[data-dt-row]').getAttribute('aria-label'),
+        initials: tr.querySelector('.dt-avatar')?.textContent ?? '',
+      }));
+    `);
+    expect(!got.error, got.error);
+    expect(got.out.length === 2 && got.out.every((r) => r.name === '' && r.initials === '' && !/undefined/.test(r.box + r.more)), JSON.stringify(got.out));
+  });
+  await check('tone and rank: entries set to undefined and keys like valueOf fall back to grey and unranked', async () => {
+    const got = await small('Tones', `() => [{ id: 1, name: 'A', s: 'High', valueOf: 3 }, { id: 2, name: 'B', s: 'Low', valueOf: 1 }, { id: 3, name: 'C', s: 'Mid', valueOf: 2 }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 's', label: 'S', type: 'badge' }, { key: 'valueOf', label: 'V' }], tone: { High: undefined, Low: 'red' }, rank: { s: { High: undefined, Low: 0, Mid: 1 } } }`, `
+      const tones = [...el.querySelectorAll('[data-dt-body] .dt-badge')].map((b) => b.textContent + '=' + b.dataset.tone).join();
+      t.setState({ sort: [{ key: 's', dir: 1 }] }); const rank = ids();
+      t.setState({ sort: [{ key: 's', dir: -1 }] }); const rankDown = ids();
+      t.setState({ sort: [{ key: 'valueOf', dir: 1 }] }); const byValueOf = ids();
+      return { tones, rank, rankDown, byValueOf };
+    `);
+    expect(!got.error, got.error);
+    // High: undefined ranks as 99 (after the ranked values, and first going down), not as nothing to sort by
+    const bad = [got.out.tones !== 'High=grey,Low=red,Mid=grey' && `tones ${got.out.tones}`, got.out.rank !== '2,3,1' && `rank ${got.out.rank}`,
+      got.out.rankDown !== '1,3,2' && `rank going down ${got.out.rankDown}`, got.out.byValueOf !== '2,3,1' && `a column keyed valueOf: ${got.out.byValueOf}`].filter(Boolean);
+    expect(!bad.length, bad.join('; '));
+  });
+  await check('the sort is a total order: equal Dates fall to the tie-break both ways, and mixed 9, "9" and "a" sort the same whatever the input order', async () => {
+    const got = await small('Order', `() => [{ id: 1, name: 'A', m: 'a' }, { id: 2, name: 'B', m: 9 }, { id: 3, name: 'C', m: '9' }, { id: 4, name: 'D', m: 'a' }, { id: 5, name: 'E', m: 9 }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'same', label: 'Same', sortValue: () => new Date(Date.UTC(2025, 0, 1)) }, { key: 'm', label: 'M', sortValue: (r) => r.m }] }`, `
+      const by = (key, dir) => { t.setState({ sort: [{ key, dir }] }); return ids(); };
+      const out = { up: by('same', 1), down: by('same', -1), orders: [] };
+      const base = make();
+      for (const order of [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [2, 0, 4, 1, 3], [1, 3, 0, 4, 2]]) { t.setRows(order.map((i) => base[i])); out.orders.push(by('m', 1)); }
+      return out;
+    `);
+    expect(!got.error, got.error);
+    const bad = [(got.out.up !== '1,2,3,4,5' || got.out.down !== '1,2,3,4,5') && `equal Dates: up ${got.out.up}, down ${got.out.down}`,
+      !got.out.orders.every((o) => o === '2,5,3,1,4') && `mixed keys: ${got.out.orders.join(' / ')}`].filter(Boolean);
+    expect(!bad.length, bad.join('; '));
+  });
+  await check('an action whose done hook throws still finishes: a plain message, the redraw, and one log', async () => {
+    const got = await small('Done', `() => [{ id: 1, name: 'A', v: 'old' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'v', label: 'V' }], actions: [{ id: 'go', label: 'Go', icon: 'check', apply: (rs) => { rs.forEach((r) => { r.v = 'new'; }); }, done: () => { throw new Error('done'); } }] }`, `
+      el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+      document.querySelector('[data-dt-menu] [data-dt-do="go"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      return { toast: el.querySelector('[data-dt-toast]').textContent, cell: el.querySelector('[data-dt-body] tr td:nth-child(2)').textContent.trim() };
+    `);
+    expect(!got.error, got.error);
+    expect(got.out.toast === 'Go: done for A' && got.out.cell === 'new', JSON.stringify(got.out));
+    expect(got.logged.error.filter((e) => e.includes('done hook of action "go"')).length === 1, got.logged.error.join(' | '));
+  });
+  await check('config.date\'s column without type date keeps 0.2.0\'s search text for values that aren\'t dates', async () => {
+    const got = await small('Dated', `() => [{ id: 1, name: 'A', when: ['soon', 'later'] }, { id: 2, name: 'B', when: Date.UTC(2025, 0, 2) }, { id: 3, name: 'C', when: 'TBC' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'when', label: 'When' }], search: ['name', 'when'], date: { key: 'when', label: 'When', today: Date.UTC(2025, 1, 1), earliest: Date.UTC(2024, 0, 1) } }`, `
+      const find = (q) => { t.setState({ search: q }); return ids(); };
+      return { soon: find('soon'), tbc: find('tbc'), iso: find('2025-01-02') };
+    `);
+    expect(!got.error, got.error);
+    expect(got.out.soon === '1' && got.out.tbc === '3' && got.out.iso === '2', JSON.stringify(got.out));
   });
   await check('a contains filter on a column whose format throws, lists and objects in a date column, and the early stop for bad dates', async () => {
     const before = errors.length;

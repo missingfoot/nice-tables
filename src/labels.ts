@@ -158,6 +158,8 @@ export type Labels = {
   exported: (count: string) => string;
   /** When an action fails: "Couldn't finish Archive" */
   actionFailed: (label: string) => string;
+  /** When an action's done hook throws: "Archive: done for 3 referrals" */
+  actionDone: (label: string, who: string) => string;
 
   // Cells
   yes: string;
@@ -295,6 +297,7 @@ export const defaultLabels: Labels = {
   allRows: (plural) => `All ${plural}`,
   exported: (count) => `Exported ${count}`,
   actionFailed: (label) => `Couldn't finish ${label}`,
+  actionDone: (label, who) => `${label}: done for ${who}`,
 
   yes: 'Yes',
   no: 'No',
