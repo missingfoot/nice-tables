@@ -4,7 +4,7 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { dateOf, ratioOf, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { dateOf, isDateLike, isoText, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
@@ -611,12 +611,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const anyFilter = () => !!dateRange(state.dates) || activeKeys().length > 0;
   // What "contains" looks in: the value as stored and as shown, like 800 and £800
   // A value as text: lists joined, nothing as nothing
-  const valueText = (v: Value) => (Array.isArray(v) ? v.join(' ') : v === null || v === undefined ? '' : String(v));
+  const valueText = (v: Value) => textOfValue(v);
   // What a filter matches against: the column's filterValue, or the value (a list matches if any of it does)
   const filterOf = (r: Row, key: string): string[] => {
     const col = colOf(key);
     const v = col?.filterValue ? col.filterValue(r) : r[key];
-    return Array.isArray(v) ? v.map(String) : [v === null || v === undefined ? '' : String(v)];
+    return Array.isArray(v) ? v.map((x) => textOfValue(x)) : [textOfValue(v)];
   };
   const textOf = (r: Row, key: string) => {
     const col = colOf(key);
@@ -628,9 +628,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     : textOf(r, key).includes(c.text.trim().toLowerCase()) === (c.op === 'has');
   // What the search box looks in: each search column's searchValue, or its value
   const searchCols = config.search.map((k) => ({ k, col: columns.find((c) => c.key === k) }));
-  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : valueText(r[k]))).join(' ').toLowerCase();
+  // A date column's search text is the date as YYYY-MM-DD and as shown ("1 Mar"), so either finds it (not a
+  // timestamp's digits); a value that isn't a date is its text
+  const dateWords = (v: Value) => { const t = dateOf(v); return Number.isFinite(t) ? `${isoText(t)} ${fmt(t)}` : valueText(v); };
+  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : col?.type === 'date' || k === dateKey ? dateWords(r[k]) : valueText(r[k]))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
-  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v instanceof Date ? v.getTime() : v ?? '');
+  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : isDateLike(v) ? dateOf(v) : (v as string | number | null | undefined) ?? '');
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
   const sortKey = (v: string | number) => (missing(v) ? null : v);
@@ -705,7 +708,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         if (q && !e.text.includes(q)) return false;
         const r = e.row;
         // With dates chosen, a row without a date (or with one that isn't a number) is outside them
-        if (dr && dateKey) { const d = dateOf(r[dateKey]); if (!(d >= dr[0] && d <= dr[1])) return false; }
+        // The bounds are the first and last days' starts, both days in: any time on the last day counts
+        if (dr && dateKey) { const d = dateOf(r[dateKey]); if (!(d >= dr[0] && d < dr[1] + day)) return false; }
         return conds.every(([k, c]) => matches(r, k, c));
       });
     }
@@ -1314,7 +1318,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       const v = r[c.key];
       if (c.exportValue) return c.exportValue(r);
       if (c.type === 'date' && Number.isFinite(dateOf(v))) return iso(dateOf(v));
-      return Array.isArray(v) ? v.join('; ') : typeof v === 'boolean' ? String(v) : v instanceof Date ? (Number.isFinite(v.getTime()) ? v.toISOString() : '') : v ?? '';
+      return typeof v === 'number' ? v : textOfValue(v, '; ');
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }

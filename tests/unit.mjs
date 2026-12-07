@@ -1,6 +1,8 @@
 // Unit tests for the parts that don't need a browser: the built-in cells. Runs on the built package (dist), with
 // `npm test` (after the build). Plain Node, no test framework
-import { cells, defaultLabels } from '../dist/index.js';
+import { execFileSync } from 'node:child_process';
+import vm from 'node:vm';
+import { cells, dateOf, defaultLabels } from '../dist/index.js';
 
 const results = [];
 function check(name, fn) {
@@ -40,6 +42,43 @@ check('dates: timestamps, Date objects and ISO strings are shown as dates; digit
   expect(out(d, String(t)) === String(t), `a string of digits: ${out(d, String(t))}`);
   expect(out(d, 'TBC') === 'TBC', `text: ${out(d, 'TBC')}`);
   for (const v of [NaN, Infinity, new Date('nope')]) expect(out(d, v).includes('–'), `${String(v)}: ${out(d, v)}`);
+});
+console.log('Dates');
+// What dateOf makes of each: the same in every time zone (checked below in Berlin and Los Angeles too)
+const readings = () => Object.fromEntries(['2025-03-01', '2025-03-01T09:30', '2025-03-01 09:30', '2025-03-01T09:30:00+01:00',
+  '2025-03-01T09:30:00+0100', '2025-03-01T09:30:00.250Z', 'Week 12', 'Phase 2', '2025/03/01', '03/04/2025', 'March 1, 2025',
+  '1700000000000', '20250301', ''].map((s) => [s, dateOf(s)]));
+check('only ISO 8601 strings are dates, read as UTC when they have no offset', () => {
+  const got = readings();
+  const want = { '2025-03-01': Date.UTC(2025, 2, 1), '2025-03-01T09:30': Date.UTC(2025, 2, 1, 9, 30), '2025-03-01 09:30': Date.UTC(2025, 2, 1, 9, 30),
+    '2025-03-01T09:30:00+01:00': Date.UTC(2025, 2, 1, 8, 30), '2025-03-01T09:30:00+0100': Date.UTC(2025, 2, 1, 8, 30), '2025-03-01T09:30:00.250Z': Date.UTC(2025, 2, 1, 9, 30, 0, 250) };
+  for (const [s, t] of Object.entries(got)) {
+    if (s in want) expect(t === want[s], `${s}: ${t}, not ${want[s]}`);
+    else expect(Number.isNaN(t), `"${s}" read as a date (${t})`);
+  }
+});
+check('dates read the same in Berlin and Los Angeles', () => {
+  const here = JSON.stringify(readings());
+  const script = `import('${new URL('../dist/index.js', import.meta.url).href}').then(({ dateOf }) => console.log(JSON.stringify(Object.fromEntries(${JSON.stringify(Object.keys(readings()))}.map((s) => [s, dateOf(s)])))))`;
+  for (const TZ of ['Europe/Berlin', 'America/Los_Angeles']) {
+    const there = execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, TZ } }).toString().trim();
+    expect(there === here, `${TZ}: ${there}`);
+  }
+});
+check('numbers, Dates (from any realm) and dayjs-style objects are dates; out-of-range numbers are not, and nothing throws', () => {
+  const t = Date.UTC(2025, 2, 1);
+  expect(dateOf(t) === t && dateOf(new Date(t)) === t, 'number or Date');
+  expect(dateOf(vm.runInNewContext(`new Date(${t})`)) === t, 'a Date from another realm');
+  expect(dateOf({ valueOf: () => t, toISOString: () => new Date(t).toISOString() }) === t, 'a dayjs-style object');
+  expect(Number.isNaN(dateOf({ valueOf: () => t })), 'an object with only valueOf');
+  for (const v of [1.7e18, -1.7e18, Infinity, NaN, new Date('nope'), true, [t]]) expect(Number.isNaN(dateOf(v)), `${String(v)} read as a date`);
+  expect(out(cells.date(), 1.7e18).includes('–'), `1.7e18 shows ${out(cells.date(), 1.7e18)}`);
+});
+check('Dates in text and badge cells show as ISO dates, not their long text', () => {
+  const t = Date.UTC(2025, 2, 1);
+  expect(out(cells.text(), new Date(t)) === '2025-03-01', `text: ${out(cells.text(), new Date(t))}`);
+  expect(out(cells.text(), new Date(Date.UTC(2025, 2, 1, 9, 30))) === '2025-03-01T09:30:00.000Z', `text with a time: ${out(cells.text(), new Date(Date.UTC(2025, 2, 1, 9, 30)))}`);
+  expect(out(cells.badge(), new Date(t)).includes('>2025-03-01<'), `badge: ${out(cells.badge(), new Date(t))}`);
 });
 check('currency takes fraction digits without throwing', () => {
   expect(out(cells.currency('GBP'), 1234.5) === '£1,235', `default: ${out(cells.currency('GBP'), 1234.5)}`);

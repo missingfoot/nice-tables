@@ -88,17 +88,49 @@ export const safeHref = (href: string): string => {
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(bare)?.[1].toLowerCase();
   return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme) ? out : '';
 };
-/** The one reading of a date, for cells, filters, sorting and export. A date is a finite number (a timestamp in
- *  milliseconds), a valid Date, or a string Date.parse understands, like '2025-03-01' or '2025-03-01T09:30:00Z'.
- *  Anything else is no date (NaN), including a string of digits ('1700000000000'): give timestamps as numbers */
+/** The one reading of a date, for cells, filters, sorting, search and export. Gives a timestamp in milliseconds, or
+ *  NaN for no date. A date is only:
+ *  - a finite number within the range a Date can hold (±8.64e15), as a timestamp in milliseconds;
+ *  - a Date with a valid time (from any window or frame);
+ *  - an object with a numeric valueOf and a toISOString (or toISO) function, as dayjs, moment and Luxon make: its
+ *    valueOf is the timestamp;
+ *  - an ISO 8601 string: '2025-03-01', '2025-03-01T09:30', '2025-03-01 09:30', '2025-03-01T09:30:00.5Z' or with an
+ *    offset ('+01:00', '+0100'). Without an offset it's read as UTC, never local time.
+ *  Anything else is no date: strings of digits, '2025/03/01', '03/04/2025', 'March 1, 2025', 'Week 12'. The same in
+ *  every browser and time zone */
+const isoDate = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?$/;
+const isDateObject = (v: unknown) => Object.prototype.toString.call(v) === '[object Date]';
+/** A Date, or a dayjs / moment / Luxon-style date: something to show as a date, not as its String() */
+export const isDateLike = (v: unknown): boolean => isDateObject(v) || (!!v && typeof v === 'object' && typeof (v as { valueOf: unknown }).valueOf === 'function'
+  && (typeof (v as { toISOString?: unknown }).toISOString === 'function' || typeof (v as { toISO?: unknown }).toISO === 'function'));
 export const dateOf = (v: unknown): number => {
-  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
-  if (v instanceof Date) return v.getTime();
-  if (typeof v === 'string') {
-    const s = v.trim();
-    return !s || /^[+-]?\d+(\.\d+)?$/.test(s) ? NaN : Date.parse(s);
-  }
-  return NaN;
+  let t = NaN;
+  try {
+    if (typeof v === 'number') t = v;
+    else if (isDateObject(v)) t = Date.prototype.getTime.call(v);
+    else if (isDateLike(v)) { const n = (v as { valueOf(): unknown }).valueOf(); t = typeof n === 'number' ? n : NaN; }
+    else if (typeof v === 'string') {
+      const m = isoDate.exec(v.trim());
+      if (m) {
+        const [, day, time = '00:00', zone = 'Z'] = m;
+        t = Date.parse(`${day}T${time}${zone.length === 5 ? `${zone.slice(0, 3)}:${zone.slice(3)}` : zone}`);
+      }
+    }
+  } catch { t = NaN; }
+  return Number.isFinite(t) && Math.abs(t) <= 8.64e15 ? t : NaN;
+};
+/** A date as text: YYYY-MM-DD, or the full ISO form when it has a time of day (always UTC) */
+export const isoText = (t: number): string => {
+  const s = new Date(t).toISOString();
+  return s.endsWith('T00:00:00.000Z') ? s.slice(0, 10) : s;
+};
+/** A value as text, for search, filters, cells and export: a Date (or a date-like object) as its ISO date rather than
+ *  its long String(), an invalid one as nothing; lists joined with `join`; nothing as '' */
+export const textOfValue = (v: unknown, join = ' '): string => {
+  if (v === null || v === undefined) return '';
+  if (Array.isArray(v)) return v.map((x) => textOfValue(x)).join(join);
+  if (isDateLike(v)) { const t = dateOf(v); return Number.isFinite(t) ? isoText(t) : ''; }
+  return String(v);
 };
 /** Nothing to show: no value, or an empty one. Number cells show a dash for it rather than 0 */
 const blank = (v: Value) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
@@ -107,12 +139,12 @@ const dash = () => trust('<span class="dt-dim">–</span>');
 /** The built-in cells. Each returns a renderer, to use as a column's `render`; the column `type`s use them too */
 export const cells = {
   /** The value as text, through the column's `format` if it has one */
-  text: (): CellRenderer => (v, r, ctx) => trust(escape(ctx.column.format ? ctx.column.format(v, r) : Array.isArray(v) ? v.join(', ') : v)),
+  text: (): CellRenderer => (v, r, ctx) => trust(escape(ctx.column.format ? ctx.column.format(v, r) : textOfValue(v, ', '))),
 
   /** The value on a coloured pill, its colour from the config's `tone` */
-  badge: (): CellRenderer => (v, _r, ctx) => trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(String(v)))}">${escape(v)}</span>`),
+  badge: (): CellRenderer => (v, _r, ctx) => trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(textOfValue(v)))}">${escape(textOfValue(v))}</span>`),
 
-  /** A date (see dateOf: a timestamp, a Date or an ISO string), like "27 Nov" (or `options` for
+  /** A date (see dateOf: a timestamp, a Date, a dayjs-style date or an ISO string), like "27 Nov" (or `options` for
    *  Intl.DateTimeFormat; always UTC). Text that isn't a date is shown as it is */
   date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) => {
     if (blank(v)) return dash();

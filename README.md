@@ -306,7 +306,16 @@ A renderer that throws doesn't break the table: its cell shows a dash, and the c
 
 ### Dates
 
-A date is a timestamp in milliseconds (a finite number), a `Date`, or a string `Date.parse` reads, such as `'2025-03-01'` or `'2025-03-01T09:30:00Z'`. Anything else is no date, including a string of digits such as `'1700000000000'`: give timestamps as numbers. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all read dates this way.
+A date is one of these, and nothing else:
+
+- a timestamp in milliseconds: a finite number within what a `Date` can hold (±8.64e15);
+- a valid `Date` (from any window or frame);
+- an object with a numeric `valueOf` and a `toISOString` (or `toISO`) function, as dayjs, moment and Luxon make: its `valueOf` is the timestamp;
+- an ISO 8601 string: `'2025-03-01'`, `'2025-03-01T09:30'`, `'2025-03-01 09:30'`, `'2025-03-01T09:30:00Z'` or with an offset (`'+01:00'` or `'+0100'`). Without an offset it's read as UTC, never local time.
+
+Anything else is no date, such as a string of digits (`'1700000000000'`: give timestamps as numbers), `'2025/03/01'`, `'03/04/2025'`, `'March 1, 2025'` or `'Week 12'`. A date cell shows such text as it is; it sorts last in a date sort and is left out while dates are chosen. This reading is the same in every browser and time zone. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all use it, and so can you: `dateOf(value)` (exported) gives the timestamp, or `NaN` for no date.
+
+The date filter's range includes both its first and last days, whatever the time on them. A date column's search text is its date as YYYY-MM-DD and as shown ("2 Dec"). Elsewhere, a `Date` (or dayjs-style date) in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
 
 ### Cards
 

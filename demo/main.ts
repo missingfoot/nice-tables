@@ -38,6 +38,8 @@ const control = mountTable(document.getElementById('control')!, {
   // A filter with no column of its own: the area each referral comes from
   rows: base.rows!.map((r, i) => ({ ...r, area: i % 2 ? 'South' : 'North' })),
   filters: [...base.filters, { key: 'area', label: 'Area', options: ['North', 'South'] }],
+  // The search looks in the date too: as stored, as YYYY-MM-DD and as shown ("2 Dec")
+  search: [...base.search, 'received'],
   initialViews: kept ?? undefined,
   actions: counted('control', [
     ...base.actions.filter((a) => a.id !== 'booked'),

@@ -513,6 +513,87 @@ async function until(fn, ms = 3000) {
     expect(got.ranges[0] === got.ranges[1], `filtered: ${got.ranges.join(' vs ')}`);
     expect(/^\d{1,2} [A-Z][a-z]{2}$/.test(got.cell), `cell shows ${got.cell}`);
   });
+  await check('a Date in a text column shows, searches, filters and exports as YYYY-MM-DD', async () => {
+    await button('reset').click();
+    try {
+      const names = await page.evaluate(() => {
+        const t = window.demoTables.control;
+        const rs = t.getRows();
+        window.__keep = rs;
+        const at = Date.UTC(2025, 2, 1);
+        t.setRows(rs.map((r, i) => (i === 0 ? { ...r, doctor: new Date(at) } : i === 1 ? { ...r, doctor: { valueOf: () => at, toISOString: () => new Date(at).toISOString() } } : r)));
+        return [rs[0].name, rs[1].name];
+      });
+      await ctl.locator('[data-dt-search]').fill('2025-03-01');
+      await page.waitForFunction(() => window.demoTables.control.getState().search === '2025-03-01');
+      const shown = await ctl.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.textContent));
+      expect(shown.length === 2 && shown.every((x) => x.includes('2025-03-01') && !x.includes('GMT')), `search: ${shown.join(' | ')}`);
+      const [download] = await Promise.all([page.waitForEvent('download'), (async () => { await ctl.locator('[data-dt-open="export"]').click(); await page.locator('#control [data-dt-menu] [data-dt-export="view"]').click(); })()]);
+      const csv = fs.readFileSync(await download.path(), 'utf8');
+      expect(csv.split('2025-03-01').length - 1 === 2 && !csv.includes('GMT') && !csv.includes('[object'), `csv: ${csv.split(/\r?\n/).slice(1, 3).join(' | ')}`);
+      await ctl.locator('[data-dt-search]').fill('');
+      await page.evaluate(() => window.demoTables.control.setState({ search: '', filters: { doctor: { op: 'has', text: '2025-03' } } }));
+      const n = await ctl.locator('[data-dt-body] tr').count();
+      expect(n === 2, `"contains 2025-03" found ${n}`);
+      expect(names.length === 2, 'names');
+    } finally {
+      await page.evaluate(() => window.demoTables.control.setRows(window.__keep));
+      await button('reset').click();
+    }
+  });
+  await check('a date column\'s search finds the date as shown ("2 Dec") and as YYYY-MM-DD, not its digits', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const r = t.getRows()[0];
+      const iso = new Date(r.received).toISOString().slice(0, 10);
+      const shown = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(r.received);
+      const has = (q) => { t.setState({ search: q }); return [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].some((b) => b.dataset.dtRow === String(r.id)); };
+      const out = { iso: has(iso), shown: has(shown), digits: has(String(r.received)) };
+      t.setState({ search: '' });
+      return out;
+    });
+    expect(got.iso && got.shown && !got.digits, JSON.stringify(got));
+  });
+  await check('Today includes a time later that day (2026-12-02T09:30:00Z)', async () => {
+    const n = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      try {
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, received: '2026-12-02T09:30:00Z' } : r)));
+        t.setState({ dates: { preset: 'today' } });
+        return [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].filter((b) => b.dataset.dtRow === String(keep[0].id)).length;
+      } finally {
+        t.setRows(keep);
+        t.setState({ dates: { preset: '' } });
+      }
+    });
+    expect(n === 1, 'left out');
+  });
+  await check('a timestamp out of range (1.7e18) and a Date from another frame: no errors, and the frame\'s Date shows as a date', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(async () => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      const frame = document.createElement('iframe');
+      document.body.append(frame);
+      const FrameDate = frame.contentWindow.Date;
+      try {
+        t.setState({ sort: { key: 'name', dir: 1 } });
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, name: 'Aaron Able', received: 1.7e18 } : i === 1 ? { ...r, name: 'Aaron Baker', received: new FrameDate(Date.UTC(2025, 2, 1)) } : r)));
+        const cell = (name) => [...document.querySelectorAll('#control [data-dt-body] tr')].find((tr) => tr.textContent.includes(name)).children[2].textContent.trim();
+        const out = { big: cell('Aaron Able'), frame: cell('Aaron Baker') };
+        t.setState({ layout: 'cards' });
+        t.setState({ layout: 'rows' });
+        return out;
+      } finally {
+        frame.remove();
+        t.setRows(keep);
+        t.setState({ sort: { key: 'received', dir: -1 } });
+      }
+    });
+    expect(errorsSince(before).length === 0, `errors: ${errorsSince(before).join(' | ')}`);
+    expect(got.big === '–' && got.frame === '1 Mar', JSON.stringify(got));
+  });
   await check('cards with a date that isn\'t finite (NaN, Infinity) draw, with no corner date', async () => {
     const before = errors.length;
     await page.evaluate(() => {
