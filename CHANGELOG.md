@@ -6,7 +6,7 @@ Not yet released.
 
 ### Breaking
 
-- Dates are numbers and `Date`s only. A date is a timestamp in milliseconds (or in seconds, with `unit: 'seconds'`) or a valid `Date`. ISO strings and dayjs, moment or Luxon objects are not dates: convert them when you load the rows (`Date.parse(...)`, `.valueOf()`). A date column holding text or objects logs a warning once per column. See Dates in the README.
+- Dates are numbers and `Date`s only. A date is a timestamp in milliseconds (or in seconds, with `unit: 'seconds'`) or a valid `Date`. ISO strings and dayjs, moment or Luxon objects are not dates: convert them when you load the rows (`row.received ? Date.parse(row.received) : null`, `.valueOf()`), so a missing value is `null`. A date column holding values that aren't dates (text, objects, true/false, NaN, invalid Dates or out-of-range numbers) logs a warning once per column, and a column of seconds holding what look like milliseconds says so. Other date columns with `sortValue` or `filterValue` hooks don't warn. See Dates in the README.
 - `mountTable` and `mountTableTabs` return an instance. It is still a function that removes the table.
 - The search waits 120ms after a key (`searchDelay`; 0 for the old behaviour).
 - The table keeps search text and sort order until the rows change: call `refresh()` after changing rows in place.

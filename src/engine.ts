@@ -331,39 +331,43 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
   // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
   // rows change (setRows, a server page), until it has warned, the first 200 values found in a column are looked at.
-  // A value is wrong if it's there (not null, undefined, '' or NaN) and isn't a date: text, an object, true or false,
-  // a number out of range, or one over 1e11 in a column of seconds (milliseconds, surely)
+  // A value is wrong if it's there (not null, undefined or '') and isn't a date: text, an object, true or false, NaN,
+  // an invalid Date or a number out of range. In a column of seconds, a number from 1e11 to 1e14 (a timestamp in
+  // milliseconds, surely) gets a warning of its own. Each warning is given once per column
   const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])]
     .filter((k) => k && (k === dateKey || !columns.some((c) => c.key === k && (c.sortValue || c.filterValue))));
   const warnedDates = new Set<string>();
   const unitFor = (key: string) => columns.find((c) => c.key === key)?.unit ?? (key === dateKey ? config.date?.unit : undefined);
-  // What's wrong with a value: '' if it's a date; 'ms' for a number over 1e11 in a column of seconds that would be a
-  // timestamp in milliseconds (surely it is one: 1e11 seconds is the year 5138); else 'not'
+  // What's wrong with a value: '' if it's a date; 'ms' for a number over 1e11 (the year 5138 in seconds) and up to
+  // 1e14 in a column of seconds, which would be a timestamp in milliseconds; else 'not'
   const notDate = (v: unknown, key: string): '' | 'ms' | 'not' => {
     try {
       const unit = unitFor(key);
-      if (unit === 'seconds' && typeof v === 'number' && Math.abs(v) > 1e11 && Number.isFinite(dateOf(v))) return 'ms';
+      if (unit === 'seconds' && typeof v === 'number' && Math.abs(v) > 1e11 && Math.abs(v) <= 1e14) return 'ms';
       return Number.isNaN(dateOf(v, unit)) ? 'not' : '';
     } catch { return 'not'; }   // a value that throws when looked at isn't a date
   };
   const checkDates = () => {
     for (const key of dateKeys) {
-      if (warnedDates.has(key)) continue;
+      const left = (['ms', 'not'] as const).filter((k) => !warnedDates.has(`${key}|${k}`));
+      if (!left.length) continue;
       // Up to 200 values, looking through at most 5,000 rows; nothing (null, undefined or '') doesn't count, but NaN
       // (a value that failed to convert) and an invalid Date do
-      let bad: '' | 'ms' | 'not' = '', found = 0;
-      for (let i = 0; i < rows.length && i < 5000 && found < 200; i++) {
+      const seen = new Set<'ms' | 'not'>();
+      for (let i = 0, found = 0; i < rows.length && i < 5000 && found < 200 && seen.size < left.length; i++) {
         let v: unknown;
-        try { v = rows[i][key]; } catch { bad = 'not'; break; }
+        try { v = rows[i][key]; } catch { v = Symbol('unreadable'); }
         if (v === null || v === undefined || v === '') continue;
         found++;
-        if ((bad = notDate(v, key))) break;
+        const bad = typeof v === 'symbol' ? 'not' : notDate(v, key);
+        if (bad && left.includes(bad)) seen.add(bad);
       }
-      if (!bad) continue;
-      warnedDates.add(key);
-      console.warn(bad === 'ms'
-        ? `nice-tables: column "${key}" has values that look like milliseconds, but its unit is seconds (see README: Dates)`
-        : `nice-tables: column "${key}" has values that aren't dates (text, objects, true/false or out-of-range numbers); store a timestamp or a Date (see README: Dates)`);
+      for (const bad of seen) {
+        warnedDates.add(`${key}|${bad}`);
+        console.warn(bad === 'ms'
+          ? `nice-tables: column "${key}" has values that look like milliseconds, but its unit is seconds (see README: Dates)`
+          : `nice-tables: column "${key}" has values that aren't dates (text, objects, true/false, NaN, invalid Dates or out-of-range numbers); store a timestamp or a Date (see README: Dates)`);
+      }
     }
   };
   const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; checkDates(); };
@@ -699,7 +703,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // a timestamp's digits); a value that isn't a date is its text
   const dateWords = (v: Value, key: string) => {
     const t = dateAt(v, key);
-    if (!Number.isFinite(t)) return valueText(v);
+    // A number that isn't a date (NaN, out of range) has nothing to find; text is found as it is
+    if (!Number.isFinite(t)) return typeof v === 'number' ? '' : valueText(v);
     // A relative date ("yesterday") is found by its day and month too
     return `${isoText(t)} ${shownDate(t, key)}${colOf(key)?.dateFormat === 'relative' ? ` ${fmt(t)}` : ''}`;
   };
@@ -1407,8 +1412,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       try {
         if (v === null || v === undefined) return '';
         if (typeof v === 'number') return Number.isFinite(v) ? v : '';
-        // In a list too, NaN and infinite numbers are empty
-        const list = Array.isArray(v) ? v.map((x) => (typeof x === 'number' && !Number.isFinite(x) ? '' : x)) : v;
+        // A list inside a list is spread out (one level), and in a list too, NaN and infinite numbers are empty
+        const list = Array.isArray(v) ? (v as unknown[]).flatMap((x) => (Array.isArray(x) ? x : [x])).map((x) => (typeof x === 'number' && !Number.isFinite(x) ? '' : x)) : v;
         return inert(textOfValue(list, '; '));
       } catch { return ''; }
     };

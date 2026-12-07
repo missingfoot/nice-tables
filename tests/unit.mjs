@@ -148,6 +148,22 @@ check('patterns are always Gregorian: the month name too, in a locale with anoth
   }
   expect(formatDate(b, 'D MMMM YYYY', 'en-GB-u-ca-islamic') === '25 September 2025', `islamic: ${formatDate(b, 'D MMMM YYYY', 'en-GB-u-ca-islamic')}`);
 });
+check('a locale that won\'t give the Gregorian calendar: month names aren\'t kept, and the calendar goes in the locale\'s tag', () => {
+  const Real = Intl.DateTimeFormat;
+  const made = [];
+  // A stand-in that says it's Persian whatever it's asked, and writes each date differently
+  function Stub(locale, options) {
+    made.push(String(locale));
+    const real = new Real(locale, options);
+    return { format: (d) => `${real.format(d)}#${new Date(d).getUTCDate()}`, formatToParts: (d) => real.formatToParts(d), resolvedOptions: () => ({ ...real.resolvedOptions(), calendar: 'persian' }) };
+  }
+  Intl.DateTimeFormat = Stub;
+  try {
+    const a = formatDate(Date.UTC(2025, 8, 3), 'MMMM', 'en-NZ'), b = formatDate(Date.UTC(2025, 8, 25), 'MMMM', 'en-NZ');
+    expect(a.endsWith('#3') && b.endsWith('#25'), `kept across dates: ${a}, ${b}`);
+    expect(made.includes('en-NZ-u-ca-gregory'), `locales asked for: ${made.join(', ')}`);
+  } finally { Intl.DateTimeFormat = Real; }
+});
 check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {
   for (const t of [NaN, Infinity, -Infinity]) expect(formatDate(t, 'DD.MM.YYYY') === '' && formatDate(t) === '', `${t}`);
   for (const f of [null, 42, () => 'x', true]) expect(formatDate(at, f) === '23 Oct', `${String(f)}: ${formatDate(at, f)}`);
