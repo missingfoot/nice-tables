@@ -435,7 +435,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const img = e.target as HTMLElement;
     if (!img.matches?.('img[data-dt-avatar]')) return;
     const r = byKey.get(img.dataset.dtAvatar!);
-    if (r) img.outerHTML = initialsHtml(r);
+    if (r) img.outerHTML = guard('the avatar initials hook', () => initialsHtml(r), '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>', 'a blank avatar');
   }, { capture: true, signal });
 
   let state = fresh();
@@ -456,11 +456,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const gone = new Set<string>();
   // A row the table has now, and that no action has taken away
   const has = (k: string) => byKey.has(k) && !gone.has(k);
-  // Selects a row the table has; never stores nothing (an id with no row is left alone)
   // Server mode: the page's rows, less any an action has taken away
   const pageRows = () => rows.filter((r) => !gone.has(keyOf(r)));
   // A row on the page on show (and not taken away): what a row's menu needs
   const onShow = (k: string) => has(k) && shownIds.includes(k);
+  // Selects a row the table has; never stores nothing (an id with no row is left alone)
   const pick = (k: string) => { const r = byKey.get(k); if (r && !gone.has(k)) selected.set(k, r); };
   // An action is under way (its apply hasn't finished): its buttons are off, and another can't start
   let busy = false;
@@ -502,12 +502,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const avatar = (r: Row) => {
     if (!av.on) return '';
     const blank = '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>';
-    const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, 'initials');
+    const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, av.fallback === 'none' ? 'a blank avatar' : 'initials');
     if (!url) return guard('the avatar initials hook', () => initialsHtml(r), blank, 'a blank avatar');
     return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r))}" />` : initialsHtml(r);
   };
   const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''}${gone.has(keyOf(r)) ? ' disabled' : ''} />`;
-  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}">${icon.more}</button>`;
+  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}"${gone.has(keyOf(r)) ? ' disabled' : ''}>${icon.more}</button>`;
 
   // Drawing cells. A renderer (a column's `render`, or its type's built-in one) returns HTML or a DOM node. Nodes go in
   // once the HTML is set, in place of a placeholder; and whatever a renderer asked to tidy up runs before its cells
@@ -792,7 +792,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // The header only changes with sorting, columns or selection, not as you type: leave it alone when it's the same
     if (headHtml !== lastHead) { head.innerHTML = headHtml; lastHead = headHtml; }
     const selAll = head.querySelector<HTMLInputElement>('[data-dt-select-all]');
-    if (selAll) selAll.indeterminate = onPage > 0 && onPage < pickable.length;
+    // From the state on every draw: the header isn't always drawn again, and the box keeps what was clicked
+    if (selAll) {
+      selAll.checked = onPage > 0 && onPage === pickable.length;
+      selAll.indeterminate = onPage > 0 && onPage < pickable.length;
+      selAll.disabled = pickable.length === 0;
+    }
 
     // Only the layout on show is drawn: rows or cards, not both
     shownLayout = layoutNow();
@@ -941,6 +946,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
   // Something to show in a message, whatever it is: JSON if it can be, else its text, else its type
   const describe = (v: unknown): string => {
+    if (v instanceof Error) return String(v);   // its name and message (JSON would give '{}')
     try { const j = JSON.stringify(v); if (j !== undefined) return j; } catch { /* a bigint, or a loop */ }
     try { return String(v); } catch { return typeof v; }
   };
@@ -960,7 +966,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (!r || typeof r !== 'object') return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i} is ${describe(r)}`;
       const id = r.id;
       if (!(typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)))) {
-        return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i}'s id is ${typeof id === 'bigint' ? `a bigint (${String(id)}n)` : describe(id) ?? typeof id}`;
+        return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i}'s id is ${typeof id === 'bigint' ? `a bigint (${String(id)}n)` : describe(id)}`;
       }
     }
     return { rows: list as Row[], n };
@@ -997,8 +1003,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       // A wrong answer is a failure, with Try again, not a table stuck on Loading. Checking it can't throw past here
       // (an answer with getters that throw, say): that's a wrong answer too
       let checked: { rows: Row[]; n: number } | string;
-      try { checked = checkAnswer(res); } catch (err) { checked = `nice-tables: the source's answer couldn't be read (${describe(err)})`; }
-      if (typeof checked === 'string') { fail(new TypeError(checked)); return; }
+      let cause: unknown;
+      try { checked = checkAnswer(res); } catch (err) {
+        console.error(err);
+        cause = err;
+        checked = `nice-tables: the source's answer couldn't be read (${describe(err)})`;
+      }
+      if (typeof checked === 'string') { fail(new TypeError(checked, cause === undefined ? undefined : { cause })); return; }
       settle();
       // From here the table is out of Loading, whatever happens: cells and the app's events are guarded, and anything
       // else that goes wrong is logged rather than left as an unhandled rejection
@@ -1389,7 +1400,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function closeStale() {
     const inside = menu.contains(document.activeElement);
     closeMenu();
-    if (inside) searchInput.focus({ preventScroll: true });
+    if (!inside) return;
+    // On a phone the search box would pop up the keyboard: the scrolling area takes focus instead
+    if (isPhone()) { scroll.tabIndex = -1; scroll.focus({ preventScroll: true }); }
+    else searchInput.focus({ preventScroll: true });
   }
   // Every redraw of a menu comes through here, so a menu whose subject has gone closes instead
   function draw() {

@@ -979,7 +979,8 @@ async function until(fn, ms = 3000) {
       await srv.locator('[data-dt-bulk-do="archive"]').click();
       await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do]'));
       await page.waitForFunction(() => document.querySelector('#server [data-dt-menu]').hidden);
-      await srv.locator(`[data-dt-row="${id0}"]`).click();
+      // Its ⋯ is off; a click that reaches it anyway (from a script) opens nothing
+      await srv.locator(`[data-dt-row="${id0}"]`).dispatchEvent('click');
       const menuOpened = await page.evaluate(() => !document.querySelector('#server [data-dt-menu]').hidden);
       const boxOff = await srv.locator(`[data-dt-select="${id0}"]`).isDisabled();
       await srv.locator('[data-dt-select-all]').check();
@@ -995,6 +996,38 @@ async function until(fn, ms = 3000) {
     expect(got.boxOff, 'its box is on');
     expect(got.sel.length === 24 && !got.sel.includes(id0), `select-all picked ${got.sel.length}, with it: ${got.sel.includes(id0)}`);
     expect(got.pageCount === '24', `page export counts ${got.pageCount}`);
+  });
+  await check('an answer that can\'t be read fails with Try again, and the message names the error', async () => {
+    const before = errors.length;
+    try {
+      await page.evaluate(() => { window.demoTables.source.unreadable = true; });
+      await srv.locator('[data-dt-page="next"]').click();
+      await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+      const said = errorsSince(before);
+      expect(said.some((e) => e.includes("the source's answer couldn't be read (Error: A demo answer that can't be read)")), `errors: ${said.join(' | ')}`);
+    } finally {
+      await page.evaluate(() => { window.demoTables.source.unreadable = false; });
+    }
+    await srv.locator('[data-dt-retry]').click();
+    await settled();
+  });
+  await check('rows taken away: their ⋯ is off, and select-all is off and unticked when none can be picked', async () => {
+    await page.evaluate(() => window.demoTables.server.setState({ pageSize: 10 }));
+    await settled();
+    const got = await held('answers', async () => {
+      await srv.locator('[data-dt-select-all]').check();
+      await srv.locator('[data-dt-bulk-do="archive"]').click();
+      await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do]'));
+      return srv.evaluate((t) => {
+        const all = t.querySelector('[data-dt-select-all]');
+        return { more: [...t.querySelectorAll('[data-dt-body] [data-dt-row]')].every((b) => b.disabled), checked: all.checked, disabled: all.disabled };
+      });
+    });
+    await settled();
+    await page.evaluate(() => window.demoTables.server.setState({ pageSize: 25 }));
+    await settled();
+    expect(got.more, '⋯ still on');
+    expect(!got.checked && got.disabled, `select-all checked ${got.checked}, disabled ${got.disabled}`);
   });
   await check('Archive with the row\'s menu open: the menu closes, and nothing runs on no rows', async () => {
     const id0 = await page.evaluate(() => String(window.demoTables.server.getRows()[0].id));
@@ -1364,7 +1397,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws') && !e.includes('each row from the source must be') && !e.includes('the avatar image hook threw'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws') && !e.includes('each row from the source must be') && !e.includes('the avatar image hook threw') && !e.includes("A demo answer that can't be read"));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 
