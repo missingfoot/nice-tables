@@ -150,12 +150,20 @@ const named = (d: Date, locale: string, options: Intl.DateTimeFormatOptions) => 
 // written: for a month that changes form next to a day (Polish, Russian, Czech), use a locale style instead. Patterns
 // are always in the Gregorian calendar, like their day and year numbers, so the name is the Gregorian month's in
 // every locale (for the locale's own calendar, use a locale style)
+// The names are kept only where the locale does give the Gregorian calendar when asked (worked out once per locale);
+// anywhere else, each date's month is formatted
 const months = new Map<string, string>();
+const gregorian = new Map<string, boolean>();
 const monthName = (d: Date, locale: string, form: 'long' | 'short') => {
   const key = `${locale}|${form}|${d.getUTCMonth()}`;
-  let s = months.get(key);
-  if (s === undefined) months.set(key, (s = formatter<Intl.DateTimeFormat>('d', locale, { month: form, calendar: 'gregory', timeZone: 'UTC' }).format(d)));
-  return s;
+  const s = months.get(key);
+  if (s !== undefined) return s;
+  const f = formatter<Intl.DateTimeFormat>('d', locale, { month: form, calendar: 'gregory', timeZone: 'UTC' });
+  let ok = gregorian.get(locale);
+  if (ok === undefined) gregorian.set(locale, (ok = f.resolvedOptions().calendar === 'gregory'));
+  const name = f.format(d);
+  if (ok) months.set(key, name);
+  return name;
 };
 // Each token, in UTC; month and day names in the table's locale, numbers in Latin digits
 const tokens: Record<string, (d: Date, locale: string) => string> = {

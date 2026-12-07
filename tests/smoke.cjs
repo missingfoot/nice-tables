@@ -703,7 +703,7 @@ async function until(fn, ms = 3000) {
     expect(of('at').length === 1 && of('due').length === 1 && of('when').length === 1 && of('tbc').length === 0 && got.length === 3, JSON.stringify(got));
     expect(of('at')[0] === 'nice-tables: column "at" has values that aren\'t dates (text, objects, true/false or out-of-range numbers); store a timestamp or a Date (see README: Dates)', of('at')[0]);
   });
-  await check('the date warning catches false, out-of-range numbers and milliseconds in seconds, not NaN; it looks at the first 200 values in 5,000 rows', async () => {
+  await check('the date warning catches false, NaN, invalid Dates, out-of-range numbers and milliseconds in seconds (saying so), not null; it looks at the first 200 values in 5,000 rows', async () => {
     const got = await page.evaluate(() => {
       const el = document.createElement('div');
       document.body.append(el);
@@ -714,10 +714,11 @@ async function until(fn, ms = 3000) {
       try {
         // 'many' has 200 good values before a bad one; 'sparse' a bad one after 249 empty rows; 'far' one after 5,000
         const rows = Array.from({ length: 5001 }, (_, i) => ({ id: i + 1, name: `R${i}`, flag: i === 5 ? false : 0, nan: i === 5 ? NaN : 0, secs: i === 5 ? 1e16 : 0,
-          ms: i === 5 ? Date.now() : 0, many: i === 200 ? 'x' : 0, sparse: i === 249 ? 'x' : null, far: i === 5000 ? 'x' : null }));
+          ms: i === 5 ? Date.now() : 0, many: i === 200 ? 'x' : 0, sparse: i === 249 ? 'x' : null, far: i === 5000 ? 'x' : null,
+          nul: i % 2 ? null : 0, invalid: i === 5 ? new Date('nope') : 0 }));
         t = window.demoTables.mountTable(el, {
           name: 'Warn2', noun: ['row', 'rows'], title: 'name', layout: 'rows', rows,
-          columns: ['name', 'flag', 'nan', 'secs', 'ms', 'many', 'sparse', 'far'].map((key) => ({ key, label: key, ...(key === 'name' ? {} : { type: 'date' }), ...(key === 'secs' || key === 'ms' ? { unit: 'seconds' } : {}) })),
+          columns: ['name', 'flag', 'nan', 'secs', 'ms', 'many', 'sparse', 'far', 'nul', 'invalid'].map((key) => ({ key, label: key, ...(key === 'name' ? {} : { type: 'date' }), ...(key === 'secs' || key === 'ms' ? { unit: 'seconds' } : {}) })),
           search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
         });
         return warnings;
@@ -727,7 +728,9 @@ async function until(fn, ms = 3000) {
       }
     });
     const of = (k) => got.filter((w) => w.includes(`column "${k}"`)).length;
-    expect(of('flag') === 1 && of('nan') === 0 && of('secs') === 1 && of('ms') === 1 && of('many') === 0 && of('sparse') === 1 && of('far') === 0, JSON.stringify(got));
+    expect(of('flag') === 1 && of('nan') === 1 && of('secs') === 1 && of('ms') === 1 && of('many') === 0 && of('sparse') === 1 && of('far') === 0 && of('nul') === 0 && of('invalid') === 1, JSON.stringify(got));
+    expect(got.includes('nice-tables: column "ms" has values that look like milliseconds, but its unit is seconds (see README: Dates)'), JSON.stringify(got.filter((w) => w.includes('"ms"'))));
+    expect(got.some((w) => w.includes('column "secs" has values that aren\'t dates')), 'secs: out of range, not milliseconds');
   });
   await check('export: formulas made inert (headers, phone numbers and long-year dates too; not plain numbers); hooks first and safe; odd values give nothing', async () => {
     const got = await page.evaluate(() => {
@@ -752,12 +755,12 @@ async function until(fn, ms = 3000) {
             { key: 'd', label: '=Total', type: 'date', exportValue: () => { throw new Error('no'); } },
             { key: 'e', label: 'E', type: 'date' },
             { key: 'y', label: 'Y', exportValue: (r) => `hook ${r.id}` },
-            { key: 'f', label: 'F', type: 'date', exportValue: (r) => (r.id === 1 ? Date.UTC(2025, 5, 1) : r.id === 2 ? NaN : undefined) }],
+            { key: 'f', label: 'F', type: 'date', exportValue: (r) => (r.id === 1 ? 14 : r.id === 2 ? new Date(Date.UTC(2025, 5, 1)) : undefined) }],
           rows: [{ id: 1, name: '=SUM(A1)', n: -5, x: '@cmd', when: new Date(Date.UTC(-1, 0, 1)), d: Date.UTC(2025, 0, 1, 9, 30), e: Date.UTC(20000, 0, 1) },
             { id: 2, name: '+44 (0)20 7946-0000', n: -3, x: '-2', when: 'ok', d, e: Date.UTC(-1, 0, 1) },
             { id: 3, name: '\tTab', n: 0, x: 'y', when: NaN, d },
             { id: 4, name: 'Plain', n: 1, x: new Date(Date.UTC(2025, 2, 1)), when: ['a', 'b'], d },
-            { id: 5, name: '-cmd', n: 2, x: ['p', 'q'], when: Object.create(null), d },
+            { id: 5, name: '-cmd', n: 2, x: ['p', NaN, Infinity, 'q'], when: Object.create(null), d },
             { id: 6, name: 'Revoked', n: 3, x: '+1.5e3', when: revoked.proxy, d },
             { id: 7, name: '+1-555-123-4567', n: 4, x: 'z', when: -Infinity, d },
             { id: 8, name: '\t5', n: 5, x: '-1.5', when: '', d }, trap],
@@ -775,11 +778,11 @@ async function until(fn, ms = 3000) {
       }
     });
     const want = ["Name,N,X,When,'=Total,E,Y,F",
-      "'=SUM(A1),-5,'@cmd,'-000001-01-01,2025-01-01T09:30:00.000Z,'+020000-01-01,hook 1,2025-06-01",
-      "'+44 (0)20 7946-0000,-3,-2,ok,2025-01-01,'-000001-01-01,hook 2,",
+      "'=SUM(A1),-5,'@cmd,'-000001-01-01,2025-01-01T09:30:00.000Z,'+020000-01-01,hook 1,14",
+      "'+44 (0)20 7946-0000,-3,-2,ok,2025-01-01,'-000001-01-01,hook 2,2025-06-01",
       "\"'\tTab\",0,,,2025-01-01,,hook 3,",
       'Plain,1,2025-03-01,"a; b",2025-01-01,,hook 4,',
-      "'-cmd,2,\"p; q\",,2025-01-01,,hook 5,",
+      "'-cmd,2,\"p; ; ; q\",,2025-01-01,,hook 5,",
       'Revoked,3,+1.5e3,,2025-01-01,,hook 6,',
       "'+1-555-123-4567,4,z,,2025-01-01,,hook 7,",
       "\"'\t5\",5,-1.5,,2025-01-01,,hook 8,",

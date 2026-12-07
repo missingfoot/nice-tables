@@ -14,5 +14,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src", "demo"]
+  "include": ["src", "demo", "tests/types.ts"]
 }
