@@ -85,21 +85,30 @@ export const DataTable = forwardRef<TableInstance, DataTableProps>(function Data
   useImperativeHandle(ref, () => {
     const destroy = () => table.current?.destroy();
     const handle = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => (table.current?.[m] as ((...a: unknown[]) => unknown) | undefined)?.(...args)]));
-    return Object.assign(destroy, handle, { destroy, get root() { return table.current?.root as HTMLElement; } }) as unknown as TableInstance;
+    // root is read when it's asked for (Object.assign would copy what it was now, before the table exists)
+    Object.assign(destroy, handle, { destroy });
+    Object.defineProperty(destroy, 'root', { get: () => table.current?.root, enumerable: true });
+    return destroy as unknown as TableInstance;
   }, []);
 
   useEffect(() => {
     const t = mountTable(el.current!, {
       ...withReact(config),
       ...(firstRows.current ? { rows: firstRows.current } : {}),
-      onStateChange: (s) => latest.current.onStateChange?.(s),
-      onSelectionChange: (ids, r) => latest.current.onSelectionChange?.(ids, r),
-      onViewsChange: (v) => latest.current.onViewsChange?.(v),
-      onRowClick: config.onRowClick || events.onRowClick ? (r, e) => (latest.current.onRowClick ?? config.onRowClick)?.(r, e) : undefined,
+      // Each event goes to the prop if there is one, else to the config's own handler
+      onStateChange: (s) => (latest.current.onStateChange ?? config.onStateChange)?.(s),
+      onSelectionChange: (ids, r) => (latest.current.onSelectionChange ?? config.onSelectionChange)?.(ids, r),
+      onViewsChange: (v) => (latest.current.onViewsChange ?? config.onViewsChange)?.(v),
+      // Always wired, so an onRowClick prop given on a later render works too; ignored while there's none
+      onRowClick: (r, e) => (latest.current.onRowClick ?? config.onRowClick)?.(r, e),
     });
     table.current = t;
     return () => { t(); if (table.current === t) table.current = null; };
   }, [config]);
+
+  // Rows only look clickable while something listens
+  const clickable = !!(events.onRowClick ?? config.onRowClick);
+  useEffect(() => { table.current?.root.toggleAttribute('data-row-click', clickable); }, [clickable, config]);
 
   // New rows go in without starting afresh
   useEffect(() => {

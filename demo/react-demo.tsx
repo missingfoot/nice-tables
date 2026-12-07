@@ -18,12 +18,20 @@ function Score({ value }: { value: number }) {
 function App({ tabs }: { tabs: TableTab[] }) {
   // Made once: a new config would start the table afresh
   const config = useMemo(() => tasks(), []);
+  const [note, setNote] = useState('');
+  // The projects, with a change handler in the config itself (not a prop), and a row click turned on later
   const withScores = useMemo(() => {
     const p = projects();
-    return { ...p, columns: p.columns.map((c) => (c.key === 'score' ? { ...c, render: (v: unknown) => <Score value={Number(v)} /> } : c)) };
+    return {
+      ...p,
+      columns: p.columns.map((c) => (c.key === 'score' ? { ...c, render: (v: unknown) => <Score value={Number(v)} /> } : c)),
+      onStateChange: (s: { sort: { key: string }[] }) => setNote(`config heard: sorted by ${s.sort[0].key}`),
+    };
   }, []);
   const table = useRef<TableInstance>(null);
+  const cellsTable = useRef<TableInstance>(null);
   const [picked, setPicked] = useState(0);
+  const [clickable, setClickable] = useState(false);
   return (
     <>
       <div className="controls">
@@ -31,7 +39,12 @@ function App({ tabs }: { tabs: TableTab[] }) {
         <span data-react-picked>{picked} selected</span>
       </div>
       <div data-react-single><DataTable ref={table} config={config} onSelectionChange={(ids) => setPicked(ids.length)} /></div>
-      <div data-react-cells style={{ marginTop: 32 }}><DataTable config={withScores} /></div>
+      <div className="controls" style={{ marginTop: 32 }}>
+        <button type="button" data-react-root onClick={() => setNote(`root: ${cellsTable.current?.root?.className}`)}>Read the ref's root</button>
+        <button type="button" data-react-clickable onClick={() => setClickable(true)}>Open projects on click</button>
+        <span data-react-note>{note}</span>
+      </div>
+      <div data-react-cells><DataTable ref={cellsTable} config={withScores} onRowClick={clickable ? (r) => setNote(`opened ${r.name}`) : undefined} /></div>
       <div data-react-tabs style={{ marginTop: 32 }}><DataTableTabs tabs={tabs} label="Data in the React table below" selected={1} /></div>
     </>
   );

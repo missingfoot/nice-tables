@@ -550,6 +550,26 @@ async function until(fn, ms = 3000) {
     await page.waitForFunction(() => document.querySelectorAll('[data-react-cells] [data-react-score]').length === 24);
     expect(await t.locator('.dt-react').count() === 24, `React hosts ${await t.locator('.dt-react').count()}`);
   });
+  await check('<DataTable>: the config\'s own onStateChange fires; the ref\'s root is the table', async () => {
+    const t = page.locator('[data-react-cells] .dt');
+    const note = page.locator('[data-react-note]');
+    await t.locator('[data-dt-sort="lead"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-react-note]').textContent === 'config heard: sorted by lead', null, { timeout: 2000 }).catch(() => {});
+    expect(await note.textContent() === 'config heard: sorted by lead', `note: "${await note.textContent()}"`);
+    await page.locator('[data-react-root]').click();
+    await page.waitForFunction(() => document.querySelector('[data-react-note]').textContent.startsWith('root:'));
+    expect(await note.textContent() === 'root: dt', `note: "${await note.textContent()}"`);
+  });
+  await check('<DataTable>: an onRowClick prop given on a later render fires', async () => {
+    const t = page.locator('[data-react-cells] .dt');
+    expect(await t.getAttribute('data-row-click') === null, 'rows look clickable with no handler');
+    await page.locator('[data-react-clickable]').click();
+    await page.waitForFunction(() => document.querySelector('[data-react-cells] .dt').hasAttribute('data-row-click'));
+    const name = (await t.locator('[data-dt-body] .dt-name > span:last-child').first().textContent()).trim();
+    await t.locator('[data-dt-body] tr').first().locator('td').nth(1).click();
+    await page.waitForFunction(() => document.querySelector('[data-react-note]').textContent.startsWith('opened'), null, { timeout: 2000 }).catch(() => {});
+    expect(await page.locator('[data-react-note]').textContent() === `opened ${name}`, `note: "${await page.locator('[data-react-note]').textContent()}"`);
+  });
   await check('<DataTableTabs> mounts with the chosen tab and switches', async () => {
     const t = page.locator('[data-react-tabs]');
     expect(await t.locator('.dt-ftabs').count() === 1 && await t.locator('.dt').count() === 1, 'tabs or table doubled');
