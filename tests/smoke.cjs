@@ -360,6 +360,34 @@ async function until(fn, ms = 3000) {
     expect(!wrong.length, `missing values not last for: ${wrong.join(', ')}`);
     await button('reset').click();
   });
+  await check('rows without a date go last among ties, whatever stands for "no date"', async () => {
+    const wrong = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      // By id (names repeat), from each row's … button
+      const ids = () => [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow);
+      const blanks = { 5: '', 6: ' ', 7: false, 8: [] };
+      // With a real date before 1970 (below 0) in the same group: '' read as 0 would put the blanks above it
+      const rows = keep.map((r, i) => (i in blanks ? { ...r, urgency: 'High', received: blanks[i] } : i === 9 ? { ...r, urgency: 'High', received: Date.UTC(1965, 0, 1) } : r));
+      try {
+        t.setRows(rows);
+        t.setState({ sort: [{ key: 'urgency', dir: 1 }], pageSize: 100 });
+        const order = ids();
+        const out = [];
+        for (const u of new Set(rows.map((r) => r.urgency))) {
+          const group = order.filter((id) => rows.find((r) => String(r.id) === id).urgency === u);
+          const blank = Object.keys(blanks).map((i) => rows[i]).filter((r) => r.urgency === u).map((r) => String(r.id));
+          if (blank.some((n) => group.indexOf(n) < group.length - blank.length)) out.push(u);
+        }
+        return out;
+      } finally {
+        t.setRows(keep);
+        t.setState({ pageSize: 25 });
+      }
+    });
+    await button('reset').click();
+    expect(!wrong.length, `rows without a date not last in: ${wrong.join(', ')}`);
+  });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
     const title = await ctl.locator('.dt-view-dot').getAttribute('title');

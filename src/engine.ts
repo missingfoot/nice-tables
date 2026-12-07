@@ -640,7 +640,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
-    const dates = dateKey ? list.map((e) => { const d = Number(e.row[dateKey] ?? NaN); return Number.isFinite(d) ? d : null; }) : null;
+    // No date (null, '', ' ', false, a list, not a number) is null, not 0: those rows go last
+    const dateOf = (v: unknown) => (missing(v) || typeof v === 'boolean' || Array.isArray(v) || (typeof v === 'string' && !v.trim()) ? NaN : Number(v));
+    const dates = dateKey ? list.map((e) => { const d = dateOf(e.row[dateKey]); return Number.isFinite(d) ? d : null; }) : null;
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
