@@ -217,7 +217,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `onExport` | `(csv: string, rows: Row[], request: ExportRequest) => void` | Export hands the CSV here instead of downloading it as a file. In server mode it also lets the app export the whole view on the server. See [Export](#export). Optional. |
 | `initialViews` | `SavedView[]` | Saved views to start with, in place of `views`: what `onViewsChange` gave you last time. Optional. |
 | `onStateChange` | `(state: TableState) => void` | After any change to the search, filters, sort, columns, layout, page or view. Optional. |
-| `onSelectionChange` | `(ids: Id[], rows: Row[]) => void` | After rows are selected or unselected. Optional. |
+| `onSelectionChange` | `(ids: Id[], rows: Row[]) => void` | After rows are selected or unselected. `ids` are all the selected rows; `rows` the ones the table has (in server mode, ids selected with `setSelection` whose page hasn't loaded yet aren't in `rows`, and the event fires again when they arrive). Optional. |
 | `onViewsChange` | `(views: SavedView[]) => void` | After a view is added, saved, renamed or deleted. Optional. |
 | `onRowClick` | `(row: Row, event: MouseEvent) => void` | A click on a row or card, anywhere but its checkbox, buttons, links and fields. Optional. |
 | `searchDelay` | `number` | How long the search waits after a key is typed before it searches, in milliseconds. Default 120. `0` searches on every key. Emptying the box always applies at once. |
@@ -545,7 +545,7 @@ How it behaves:
 - If the source throws or rejects, the table says it couldn't load the rows and offers Try again. An answer that isn't `{ rows: Row[], total: number }` counts as a failure too, with an error in the console saying what came back.
 - The pager counts pages from `total`. If a page comes back past the end (after rows were removed, say), the table asks for the last page instead.
 - The selection is kept across pages and queries. "Select all" in the header selects the page on show.
-- Rows selected with `setSelection` that aren't on the page stay selected. Until their page arrives, an action gets them as `{ id }` only.
+- Rows selected with `setSelection` that aren't on the page stay selected. Until their page arrives, an action gets them as `{ id }` only, and `onSelectionChange` has their ids in `ids` but not in `rows` (`rows` holds the rows the table has loaded). When their page arrives, `onSelectionChange` fires again with them in `rows`.
 - After an action's `apply`, the table asks for the page again. For `removes` actions, `apply` should take the rows away on the server; the table doesn't remove them itself.
 - `setRows` and `refresh()` ask for the page again; `getRows()` gives the page on show.
 - Filter values can be fetched too: see [Filter](#filter). Export: see [Export](#export).

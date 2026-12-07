@@ -1793,7 +1793,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function notify() {
     const now = {
       state: `${stateKey}|${page}|${pageSize}|${views[activeView].name}`,
-      selection: [...selected.keys()].join('\u0000'),
+      // Server mode: rows selected before their page arrived count as a change when they arrive, so the event's rows catch up
+      selection: `${[...selected.keys()].join('\u0000')}\u0001${[...unseen].join('\u0000')}`,
       views: views.slice(1).map((v) => `${v.name}\u0000${viewKey(v.state)}`).join('\u0001'),
     };
     const was = told;

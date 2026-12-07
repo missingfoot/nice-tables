@@ -548,7 +548,7 @@ async function until(fn, ms = 3000) {
     });
     await page.evaluate(() => { window.demoTables.server.clearSelection(); window.demoTables.server.setState({ page: 0 }); });
     await settled();
-    expect(!gaps.length, `no aria-busy while a ${gaps.join(' and ')} was under way`);
+    expect(!gaps.length, `no aria-busy while under way: ${gaps.join(', ')}`);
   });
   await check('setSelection in server mode keeps ids that aren\'t on the page', async () => {
     const got = await page.evaluate(() => {
@@ -563,6 +563,26 @@ async function until(fn, ms = 3000) {
     expect(got.rows.length === 1 && got.rows[0] === got.here, `rows ${JSON.stringify(got.rows)}`);
     expect(await srv.locator('.dt-bulk-count').textContent() === '2 selected', 'count');
     await page.evaluate(() => window.demoTables.server.clearSelection());
+  });
+  await check('onSelectionChange in server mode: rows for the loaded ids, and again when the others arrive', async () => {
+    const got = { here: await page.evaluate(() => window.demoTables.server.getRows()[0].id) };
+    // The id of the first row on page 2, found by going there and back
+    await srv.locator('[data-dt-page="next"]').click();
+    await settled();
+    const away = await page.evaluate(() => window.demoTables.server.getRows()[0].id);
+    await srv.locator('[data-dt-page="prev"]').click();
+    await settled();
+    await page.evaluate(({ here, away }) => { window.demoTables.serverSelections.length = 0; window.demoTables.server.setSelection([here, away]); }, { here: got.here, away });
+    const first = await page.evaluate(() => window.demoTables.serverSelections.at(-1));
+    await srv.locator('[data-dt-page="next"]').click();
+    await settled();
+    const last = await page.evaluate(() => window.demoTables.serverSelections.at(-1));
+    const count = await page.evaluate(() => window.demoTables.serverSelections.length);
+    await page.evaluate(() => window.demoTables.server.clearSelection());
+    await srv.locator('[data-dt-page="prev"]').click();
+    await settled();
+    expect(first && first.ids.length === 2 && first.rows.length === 1 && first.rows[0] === got.here, `first event ${JSON.stringify(first)}`);
+    expect(count === 2 && last.rows.length === 2 && last.rows.includes(away), `after page 2 arrived: ${count} events, last ${JSON.stringify(last)}`);
   });
   await check('when the source fails: a message and Try again', async () => {
     await page.locator('[data-server-fail]').check();

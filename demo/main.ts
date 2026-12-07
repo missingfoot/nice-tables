@@ -74,15 +74,17 @@ server.onLog = (line) => {
   serverLog.unshift(line);
   serverOut.textContent = `${server.asked} queries, ${server.aborted} cancelled\n${serverLog.slice(0, 4).join('\n')}`;
 };
+const serverSelections: { ids: unknown[]; rows: unknown[] }[] = [];   // what onSelectionChange said (for the smoke test)
 const serverTable = mountTable(document.getElementById('server')!, {
   ...serverReferrals(),
+  onSelectionChange: (ids, rows) => { serverSelections.push({ ids, rows: rows.map((r) => r.id) }); },
   onExport: (csv, rows, request) => {
     if (request.query) server.onLog(`export ${request.which}: the server would export ${answer(request.query).length} rows`);
     else server.onLog(`export ${request.which}: ${rows.length} rows, ${csv.length} characters of CSV`);
   },
 });
 // The instances, to try in the browser's console (and for the smoke test)
-Object.assign(window, { demoTables: { control, server: serverTable, source: server, booked: () => booked } });
+Object.assign(window, { demoTables: { control, server: serverTable, source: server, booked: () => booked, serverSelections } });
 document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
   server.fail = (e.target as HTMLInputElement).checked;
 });
