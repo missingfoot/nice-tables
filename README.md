@@ -144,9 +144,9 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `name` | `string` | What the data is called, like "Referrals". Names the table for screen readers, and its tab when the config is given as a tab. Optional. |
 | `noun` | `[string, string]` | One and many, like `['referral', 'referrals']`. Used in the search label, counts, messages and the file name of an export. |
 | `title` | `string` | The main column's key. It holds the checkbox and avatar, is always shown, starts frozen, and names the row. |
-| `avatar` | `'circle' \| 'square' \| 'cover' \| 'photo'` | Initials on a circle (people) or a rounded square (things), or a picture: portrait cover art or a landscape photo. |
-| `initials` | `(r: Row) => string` | The letters on an avatar, if not the title's initials. Optional. |
-| `image` | `(r: Row) => string` | The picture's URL for each row, when `avatar` is `'cover'` or `'photo'`. Optional. |
+| `avatar` | `AvatarConfig \| 'circle' \| 'square' \| 'cover' \| 'photo' \| 'none'` | The picture or initials beside each row's name. See [Avatars and images](#avatars-and-images). Default `'circle'`. |
+| `initials` | `(r: Row) => string` | The letters on an avatar, if not the title's initials (the same as `avatar.initials`). Optional. |
+| `image` | `(r: Row) => string \| undefined` | The picture's URL for each row (the same as `avatar.image`). Optional. |
 | `layout` | `'auto' \| 'rows' \| 'cards'` | How the table starts: rows, cards, or rows when wide and cards when narrow (under 560px; the default). |
 | `rows` | `Row[]` | The data. |
 | `columns` | `Column[]` | The columns, in order. See below. |
@@ -251,6 +251,40 @@ On narrow screens (or when picked in the View menu) each row is a card: the chec
 | `render` | `(row, ctx) => string \| Node` | Replaces the card's whole body (everything but the checkbox and ⋯). A string is trusted HTML, as in `render` for a column. |
 
 Strings from `sub`, `badges` and `corner` are text, not HTML, so they need no escaping; return a node for anything more.
+
+### Avatars and images
+
+Each row's name has an avatar beside it: initials on a soft colour, or a picture, at any ratio, size and shape.
+
+```ts
+avatar: {
+  shape: 'rounded',                                  // 'circle' (the default), 'rounded' or 'square'
+  ratio: '2/3',                                      // width to height: '1/1', '3/4', '4/3', '16/9', or a number
+  size: { comfortable: 36, compact: 24, card: 72 },  // heights in pixels
+  fit: 'cover',                                      // or 'contain'
+  image: (row) => row.cover || undefined,            // the picture's URL, if the row has one
+  initials: (row) => String(row.make).slice(0, 3),   // the letters, if not the name's initials
+  fallback: 'initials',                              // or 'none' for an empty space
+}
+```
+
+| Key | What it does |
+| --- | --- |
+| `shape` | Corners: `'circle'`, `'rounded'` (a little rounder on initials than on pictures) or `'square'`. Default `'circle'`. |
+| `ratio` | Width to height, like `'4/3'` or `0.75`. Default 1. |
+| `size` | Heights in pixels in rows (`comfortable`, default 26), in the compact density (`compact`, default 0, which leaves avatars out) and in cards (`card`, default about one and a half times the row size). A card's avatar 60px or taller runs down beside all three of the card's lines. |
+| `fit` | A picture fills its box, cropped (`'cover'`, the default), or fits inside it (`'contain'`). |
+| `image` | The picture's URL for each row. A row without one, or whose picture fails to load, gets the fallback. |
+| `initials` | The letters, if not the title's initials. Rows are coloured by their letters when this is given, else by their name. |
+| `fallback` | Without a picture: `'initials'` (the default) or `'none'`, an empty space of the same size. |
+
+The old kinds are still accepted as strings and are now presets: `'circle'` (initials on a 26px circle, 40px in cards), `'square'` (the same as rounded squares), `'cover'` (portrait pictures, 2 by 3, 36px tall and 72px in cards), `'photo'` (landscape, 4 by 3, 27px and 48px) and `'none'`. All four leave avatars out of the compact density. They're exported as `avatarPresets`, to build on:
+
+```ts
+avatar: { ...avatarPresets.cover, image: (r) => r.cover, size: { comfortable: 36, compact: 24, card: 72 } }
+```
+
+For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, alt })` draws the value (or `src(row)`) as a picture: `size` is its height (default 32), `shape` its corners (default `'rounded'`), and `alt` its text for screen readers (left out, it's decoration).
 
 ### Filter
 

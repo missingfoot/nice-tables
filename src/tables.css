@@ -452,7 +452,8 @@
     padding: 12px 6px 12px 12px;
     border-bottom: 1px solid var(--dt-border);
 }
-.dt[data-density="compact"] .dt-list li {
+/* Without avatars (none, or hidden in the compact density) a card has no avatar column */
+.dt[data-density="compact"][data-avatar-compact="hidden"] .dt-list li, .dt[data-avatar="none"] .dt-list li {
     grid-template-columns: 16px minmax(0, 1fr) auto;
     grid-template-areas:
         "check top more"
@@ -742,16 +743,19 @@
 }
 .dt-opt-note { font-size: 12px; color: var(--dt-text-dim); }
 
-/* Avatars in the comfortable density only: initials on a soft colour */
+/* Avatars: initials on a soft colour, or a picture, at any size and shape. The script sets the sizes from the config's
+   `avatar` as custom properties on .dt: in rows (--dt-avatar-w and -h), compact rows (--dt-avatar-compact-w and -h)
+   and cards (--dt-avatar-card-w and -h), with the initials' sizes to match. data-avatar-shape picks the corners, and
+   data-avatar-compact="hidden" (the default) leaves them out of the compact density */
 .dt-avatar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 26px;
-    height: 26px;
+    width: var(--dt-avatar-w, 26px);
+    height: var(--dt-avatar-h, 26px);
     flex: none;
     border-radius: 50%;
-    font-size: 11px;
+    font-size: var(--dt-avatar-font, 11px);
     font-weight: 500;
     letter-spacing: 0.02em;
     background: var(--dt-grey-bg);
@@ -762,9 +766,22 @@
 .dt-avatar[data-tone="yellow"] { background: var(--dt-yellow-bg); color: var(--dt-yellow); }
 .dt-avatar[data-tone="orange"] { background: var(--dt-orange-bg); color: var(--dt-orange); }
 .dt-avatar[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
-.dt[data-density="compact"] .dt-avatar { display: none; }
-/* In a card the avatar sits beside the name and second lines, as tall as the two of them */
-.dt-list .dt-avatar { width: 40px; height: 40px; font-size: 14px; }
+/* In a card the avatar sits beside the name and second lines, as tall as the two of them (or all three, when it's tall) */
+.dt-list .dt-avatar { width: var(--dt-avatar-card-w, 40px); height: var(--dt-avatar-card-h, 40px); font-size: var(--dt-avatar-card-font, 14px); }
+.dt[data-density="compact"] .dt-avatar { width: var(--dt-avatar-compact-w); height: var(--dt-avatar-compact-h); font-size: var(--dt-avatar-compact-font); }
+.dt[data-density="compact"][data-avatar-compact="hidden"] .dt-avatar, .dt[data-avatar="none"] .dt-avatar { display: none; }
+.dt[data-avatar-tall] .dt-list li { grid-template-areas: "check avatar top more" ".     avatar sub sub" ".     avatar badges badges"; }
+/* Corners: circles, rounded squares (rounder on initials than on pictures), or square */
+.dt[data-avatar-shape="rounded"] .dt-avatar { border-radius: 6px; }
+.dt[data-avatar-shape="rounded"] .dt-list .dt-avatar { border-radius: 9px; }
+.dt[data-avatar-shape="rounded"] img.dt-avatar { border-radius: 4px; }
+.dt[data-avatar-shape="rounded"] .dt-list img.dt-avatar { border-radius: 6px; }
+.dt[data-avatar-shape="square"] .dt-avatar { border-radius: 0; }
+/* Pictures fill their box (or fit inside it), on a soft background while they load; a blank keeps the space */
+.dt img.dt-avatar { display: block; max-width: none; margin: 0; object-fit: var(--dt-avatar-fit, cover); background: var(--dt-hover); }   /* not the page's own image styles */
+.dt .dt-avatar-blank { background: none; }
+/* Beside a picture, a card's badges line up with its edge rather than with the text above */
+.dt[data-avatar-image] .dt-list-badges { margin-left: 0; }
 
 /* "Pick a date" over an empty date field, with the browser's own empty text (like mm/dd/yyyy) hidden under it */
 .dt-date-field { position: relative; display: block; min-width: 0; }
@@ -811,18 +828,6 @@
 .dt-table td > .dt-badge:first-child { margin-left: -8px; }
 .dt-list-badges { margin-left: -8px; }
 
-/* Things rather than people (like games) get rounded squares instead of circles */
-.dt[data-avatar="square"] .dt-avatar { border-radius: 6px; }
-.dt[data-avatar="square"] .dt-list .dt-avatar { border-radius: 9px; }
-
-/* Cover art (like game covers): small portrait pictures in rows, taller beside a card's three lines */
-.dt img.dt-avatar { display: block; max-width: none; margin: 0; object-fit: cover; background: var(--dt-hover); }   /* not the page's own image styles */
-.dt[data-avatar="cover"] .dt-avatar { width: 24px; height: 36px; border-radius: 4px; }
-.dt[data-avatar="cover"] .dt-list .dt-avatar { width: 48px; height: 72px; border-radius: 6px; }
-.dt[data-avatar="cover"] .dt-list li { grid-template-areas: "check avatar top more" ".     avatar sub sub" ".     avatar badges badges"; }
-.dt[data-avatar="cover"][data-density="compact"] .dt-list li { grid-template-areas: "check top more" ".     sub sub" ".     badges badges"; }
-.dt[data-density="compact"] img.dt-avatar { display: none; }
-.dt[data-avatar="cover"] .dt-list-badges { margin-left: 0; }
 
 /* Folder tabs on top of the table. The selected tab is the table's own colour and border, and joins it with corners that
    curve outwards: CSS can't round a corner outwards, so each side gets a small box the size of the radius, drawn with a
@@ -878,13 +883,8 @@
 @media (max-width: 400px) { .dt-ftab { padding: 0 11px; } }
 
 /* Three letters, like BMW, set smaller to fit */
-.dt-avatar[data-long] { font-size: 8.5px; letter-spacing: 0; }
-.dt-list .dt-avatar[data-long] { font-size: 12px; }
-
-/* Photos (like cars): small landscape pictures in rows, bigger beside a card's lines */
-.dt[data-avatar="photo"] .dt-avatar { width: 36px; height: 27px; border-radius: 4px; }
-.dt[data-avatar="photo"] .dt-list .dt-avatar { width: 64px; height: 48px; border-radius: 6px; }
-.dt[data-avatar="photo"] .dt-list-badges { margin-left: 0; }
+.dt-avatar[data-long] { font-size: var(--dt-avatar-font-long, 8.5px); letter-spacing: 0; }
+.dt-list .dt-avatar[data-long] { font-size: var(--dt-avatar-card-font-long, 12px); }
 
 /* A card's top line stays one line: long names end in "…", and the corner label never wraps */
 .dt-list-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

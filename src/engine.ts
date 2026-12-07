@@ -4,7 +4,7 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { ratioOf, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
@@ -60,6 +60,31 @@ export type Action = {
   disabled?: (r: Row) => boolean;
 };
 
+export type AvatarPreset = 'circle' | 'square' | 'cover' | 'photo' | 'none';
+export type AvatarConfig = {
+  /** Corners: a circle, a rounded square, or square (default circle) */
+  shape?: 'circle' | 'rounded' | 'square';
+  /** Width to height, like '4/3' or 0.75 (default 1, a square) */
+  ratio?: '1/1' | '3/4' | '4/3' | '16/9' | '2/3' | '3/2' | (string & {}) | number;
+  /** Heights in pixels: in rows, in compact rows (0 leaves avatars out, the default) and in cards */
+  size?: { comfortable?: number; compact?: number; card?: number };
+  /** A picture fills its box, cropped (cover, the default), or fits inside it (contain) */
+  fit?: 'cover' | 'contain';
+  /** The picture for each row. Rows without one, or whose picture fails to load, get the fallback */
+  image?: (r: Row) => string | undefined;
+  /** The letters, if not the title's initials */
+  initials?: (r: Row) => string;
+  /** Without a picture: initials (the default), or an empty space */
+  fallback?: 'initials' | 'none';
+};
+/** The old avatar kinds, as configs: each is still accepted as a string */
+export const avatarPresets: Record<Exclude<AvatarPreset, 'none'>, AvatarConfig> = {
+  circle: { shape: 'circle', ratio: 1, size: { comfortable: 26, compact: 0, card: 40 } },
+  square: { shape: 'rounded', ratio: 1, size: { comfortable: 26, compact: 0, card: 40 } },
+  cover: { shape: 'rounded', ratio: '2/3', size: { comfortable: 36, compact: 0, card: 72 } },
+  photo: { shape: 'rounded', ratio: '4/3', size: { comfortable: 27, compact: 0, card: 48 } },
+};
+
 export type Sort = { key: string; dir: 1 | -1 };
 export type ViewPreset = { name: string; filters?: Record<string, string[]>; sort?: Sort | Sort[] };
 
@@ -70,12 +95,13 @@ export type TableConfig = {
   noun: [string, string];
   /** The main column: it holds the checkbox and avatar, is always shown, and names the row */
   title: string;
-  /** Initials on a circle (people) or a rounded square (things), or a picture: portrait cover art or a landscape photo */
-  avatar: 'circle' | 'square' | 'cover' | 'photo';
-  /** The letters on an avatar, if not the title's initials */
+  /** The picture beside each row's name: an AvatarConfig, or a preset: initials on a circle (people, the default) or a
+   *  rounded square (things), a portrait picture (cover art) or a landscape one (a photo), or 'none' */
+  avatar?: AvatarPreset | AvatarConfig;
+  /** The letters on an avatar, if not the title's initials (the same as avatar.initials) */
   initials?: (r: Row) => string;
-  /** The picture for each row, when avatar is 'cover' or 'photo' */
-  image?: (r: Row) => string;
+  /** The picture for each row (the same as avatar.image) */
+  image?: (r: Row) => string | undefined;
   /** How the table starts: rows, cards, or rows when wide and cards when narrow (the default) */
   layout?: 'auto' | 'rows' | 'cards';
   rows: Row[];
@@ -241,7 +267,41 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     word('[data-dt-page="next"]', L.nextPage, 'aria-label');
     word('[data-dt-menu]', L.menu, 'aria-label');
   }
-  root.dataset.avatar = config.avatar;
+  // The avatar: a preset or a config, merged over the circle's defaults. Its sizes go on the root as custom properties
+  const av = (() => {
+    const given = config.avatar ?? 'circle';
+    const c: AvatarConfig = given === 'none' ? {} : typeof given === 'string' ? avatarPresets[given] : given;
+    const ratio = ratioOf(c.ratio);
+    const h = c.size?.comfortable ?? 26;
+    const ch = c.size?.card ?? Math.round(h * 1.55);
+    const xh = c.size?.compact ?? 0;
+    return {
+      on: given !== 'none', shape: c.shape ?? 'circle', ratio, fit: c.fit ?? 'cover', fallback: c.fallback ?? 'initials',
+      image: c.image ?? config.image, initials: c.initials ?? config.initials,
+      h, w: Math.round(h * ratio), cardH: ch, cardW: Math.round(ch * ratio), compactH: xh, compactW: Math.round(xh * ratio),
+    };
+  })();
+  root.dataset.avatar = typeof config.avatar === 'string' ? config.avatar : config.avatar ? 'custom' : 'circle';
+  root.dataset.avatarShape = av.shape;
+  root.toggleAttribute('data-avatar-image', !!av.image);
+  root.toggleAttribute('data-avatar-tall', av.cardH >= 60);
+  if (av.compactH > 0) delete root.dataset.avatarCompact; else root.dataset.avatarCompact = 'hidden';
+  // The initials' sizes follow the box: 11px on 26px, 14px on 40px
+  const fontFor = (w: number, h: number, scale: number) => `${Math.max(7, Math.round(Math.min(w, h) * scale * 2) / 2)}px`;
+  const avatarVars: Record<string, string> = {
+    '--dt-avatar-w': `${av.w}px`, '--dt-avatar-h': `${av.h}px`, '--dt-avatar-font': fontFor(av.w, av.h, 0.42), '--dt-avatar-font-long': fontFor(av.w, av.h, 0.33),
+    '--dt-avatar-card-w': `${av.cardW}px`, '--dt-avatar-card-h': `${av.cardH}px`, '--dt-avatar-card-font': fontFor(av.cardW, av.cardH, 0.35), '--dt-avatar-card-font-long': fontFor(av.cardW, av.cardH, 0.3),
+    '--dt-avatar-compact-w': `${av.compactW}px`, '--dt-avatar-compact-h': `${av.compactH}px`, '--dt-avatar-compact-font': fontFor(av.compactW, av.compactH, 0.42),
+    '--dt-avatar-fit': av.fit,
+  };
+  for (const [k, v] of Object.entries(avatarVars)) root.style.setProperty(k, v);
+  // A picture that fails to load: the row's initials (or a blank) in its place. Errors don't bubble, so this listens on the way down
+  root.addEventListener('error', (e) => {
+    const img = e.target as HTMLElement;
+    if (!img.matches?.('img[data-dt-avatar]')) return;
+    const r = byKey.get(img.dataset.dtAvatar!);
+    if (r) img.outerHTML = initialsHtml(r);
+  }, { capture: true, signal });
 
   let state = fresh();
   let page = 0;
@@ -268,14 +328,20 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
-  const avatar = (r: Row) => {
-    if (config.image) return `<img class="dt-avatar" src="${esc(config.image(r))}" alt="" loading="lazy" decoding="async" width="${config.avatar === 'photo' ? 64 : 48}" height="${config.avatar === 'photo' ? 48 : 72}" />`;
+  const initialsHtml = (r: Row) => {
+    if (av.fallback === 'none') return '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>';
     const name = nameOf(r);
-    const initials = config.initials ? config.initials(r) : name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+    const initials = av.initials ? av.initials(r) : name.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
     // Coloured by the letters when they're given (so every car of one make matches), else by the name
-    const key = config.initials ? initials : name;
+    const key = av.initials ? initials : name;
     const t = avatarTones[[...key].reduce((n, ch) => n + ch.charCodeAt(0), 0) % avatarTones.length];
     return `<span class="dt-avatar" data-tone="${t}"${initials.length > 2 ? ' data-long' : ''} aria-hidden="true">${esc(initials)}</span>`;
+  };
+  // A picture if the row has one, else initials. A picture that fails to load swaps itself for initials (see 'error' below)
+  const avatar = (r: Row) => {
+    if (!av.on) return '';
+    const url = av.image?.(r);
+    return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r))}" />` : initialsHtml(r);
   };
   const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''} />`;
   const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}">${icon.more}</button>`;

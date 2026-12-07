@@ -191,6 +191,42 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     await page.keyboard.press('Escape');
   });
 
+  console.log('Avatars and images');
+  const books = page.locator('#avatars .dt');
+  const box = (loc) => loc.evaluate((el) => { const s = getComputedStyle(el); return `${s.width} ${s.height} ${s.borderRadius}`; });
+  await check('presets keep their sizes and shapes (circle, square)', async () => {
+    expect(await box(single.locator('[data-dt-body] .dt-avatar').first()) === '26px 26px 50%', `circle ${await box(single.locator('[data-dt-body] .dt-avatar').first())}`);
+    expect(await box(page.locator('#settings [data-dt-body] .dt-avatar').first()) === '26px 26px 6px', 'square avatar wrong');
+  });
+  await check('portrait covers at 2/3 in rows and cards, initials when missing or broken', async () => {
+    await page.waitForFunction(() => !document.querySelector('#avatars img[src^="data:image/png"]'));
+    const img = books.locator('[data-dt-body] img.dt-avatar').first();
+    expect(await box(img) === '24px 36px 4px', `row cover ${await box(img)}`);
+    const initials = await books.locator('[data-dt-body] span.dt-avatar').allTextContents();
+    expect(initials.length === 4 && initials.every((t) => /^[A-Z]{2}$/.test(t)), `fallback initials: ${initials.join(', ')}`);
+    expect(await box(books.locator('[data-dt-body] span.dt-avatar').first()) === '24px 36px 6px', 'initials not the cover shape');
+    await books.locator('[data-dt-open="view"]').click();
+    await books.locator('[data-dt-density="compact"]').click();
+    expect(await box(img) === '16px 24px 4px', `compact cover ${await box(books.locator('[data-dt-body] img.dt-avatar').first())}`);
+    await books.locator('[data-dt-layout="cards"]').click();
+    await books.locator('[data-dt-density="comfortable"]').click();
+    await page.keyboard.press('Escape');
+    const cardImg = books.locator('[data-dt-list] img.dt-avatar').first();
+    expect(await box(cardImg) === '48px 72px 6px', `card cover ${await box(cardImg)}`);
+    const rowsSpan = await books.locator('[data-dt-list] li').first().evaluate((li) => getComputedStyle(li.querySelector('.dt-avatar')).gridRowEnd);
+    expect(rowsSpan === 'avatar' || rowsSpan === 'auto', `grid ${rowsSpan}`);
+    const tall = await books.locator('[data-dt-list] li').first().evaluate((li) => li.querySelector('.dt-avatar').getBoundingClientRect().bottom > li.querySelector('.dt-list-sub').getBoundingClientRect().bottom);
+    expect(tall, 'cover does not reach past the second line');
+    await books.locator('[data-dt-open="view"]').click();
+    await books.locator('[data-dt-layout="rows"]').click();
+    await page.keyboard.press('Escape');
+  });
+  await check('an image cell draws round author pictures', async () => {
+    const pic = books.locator('[data-dt-body] img.dt-img').first();
+    expect(await box(pic) === '26px 26px 50%', `author picture ${await box(pic)}`);
+    expect((await pic.getAttribute('alt')).length > 0, 'no alt text');
+  });
+
   console.log('Settings');
   const settings = page.locator('#settings .dt');
   await check('labels, locale and page size apply', async () => {
