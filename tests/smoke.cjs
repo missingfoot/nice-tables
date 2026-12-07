@@ -262,6 +262,40 @@ async function until(fn, ms = 3000) {
     await button('forget').click();
     expect((await page.locator('#control [data-dt-view]').allTextContents()).join() === 'All,Urgent', 'setViews did not replace');
   });
+  await check('the dot on a changed view has its title (not "${…}")', async () => {
+    await ctl.locator('[data-dt-sort="doctor"]').click();
+    const title = await ctl.locator('.dt-view-dot').getAttribute('title');
+    expect(title === 'Changed', `title "${title}"`);
+    await button('reset').click();
+  });
+  await check('setState drops filters on unknown columns and unknown conditions', async () => {
+    await page.evaluate(() => window.demoTables.control.setState({ filters: { gone: ['x'], urgency: { op: 'bogus', values: ['High'] }, status: { op: 'is', values: 'Booked' } } }));
+    expect(await range(ctl).textContent() === '1–25 of 64', `range ${await range(ctl).textContent()}`);
+    const filters = await page.evaluate(() => window.demoTables.control.getState().filters);
+    expect(!('gone' in filters) && !('urgency' in filters), `filters kept: ${JSON.stringify(filters)}`);
+    const views = await page.evaluate(() => { const t = window.demoTables.control; t.setViews([{ name: 'Old', state: { filters: { gone: ['x'] } } }]); t.setState({ view: 'Old' }); return t.getState(); });
+    expect(views.view === 'Old' && Object.keys(views.filters).length === 0, `view ${JSON.stringify(views.filters)}`);
+    expect(await range(ctl).textContent() === '1–25 of 64', `range in the old view ${await range(ctl).textContent()}`);
+    await button('forget').click();
+    await button('reset').click();
+  });
+  await check('setViews or a view switch while renaming a view stops the renaming, without errors', async () => {
+    const before = errors.length;
+    await page.evaluate(() => window.demoTables.control.setViews([{ name: 'A', state: {} }, { name: 'B', state: {} }]));
+    await ctl.locator('[data-dt-view="2"]').click();
+    await ctl.locator('[data-dt-view="2"]').click();   // the view's own menu
+    await page.locator('#control [data-dt-view-rename]').click();
+    expect(await ctl.locator('[data-dt-view-name]').count() === 1, 'no rename box');
+    await page.evaluate(() => window.demoTables.control.setViews([{ name: 'B', state: {} }]));
+    expect(await ctl.locator('[data-dt-view-name]').count() === 0, 'still renaming after setViews');
+    expect((await ctl.locator('[data-dt-view]').allTextContents()).join() === 'All,B', 'views wrong');
+    await ctl.locator('[data-dt-view="1"]').click();   // B is still the view on show: this opens its menu
+    await page.locator('#control [data-dt-view-rename]').click();
+    await page.evaluate(() => window.demoTables.control.setState({ view: 'All' }));
+    expect(await ctl.locator('[data-dt-view-name]').count() === 0, 'still renaming after a view switch');
+    expect(errors.length === before, `errors: ${errors.slice(before).join(' | ')}`);
+    await button('forget').click();
+  });
 
   console.log('Server mode');
   const srv = page.locator('#server .dt');

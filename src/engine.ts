@@ -331,20 +331,25 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   });
   const preset = (v: ViewPreset): State => {
     const s = fresh();
-    Object.entries(v.filters ?? {}).forEach(([k, values]) => (s.filters[k] = { op: 'is', values: [...values], text: '' }));
+    Object.entries(v.filters ?? {}).forEach(([k, values]) => { if (known(k)) s.filters[k] = { op: 'is', values: [...values], text: '' }; });
     if (v.sort) s.sort = copy(Array.isArray(v.sort) ? v.sort : [v.sort]);
     return s;
   };
   // Any part of a state from the app (setState, or a kept view) on top of another, made whole and checked: unknown
   // columns are dropped, and every column stays in the order
   const known = (k: string) => columns.some((c) => c.key === k);
+  const ops: Op[] = ['is', 'not', 'has', 'lacks'];
   const normalise = (p: TableStateInput, base: State): State => {
     const s = copy(base);
     if (typeof p.search === 'string') s.search = p.search;
     if (p.filters) {
+      // Only columns the table has, and conditions it knows: a filter on a column that's gone would hide every row
       s.filters = {};
       for (const [k, c] of Object.entries(p.filters)) {
-        s.filters[k] = Array.isArray(c) ? { op: 'is', values: c.map(String), text: '' } : { op: c.op ?? 'is', values: (c.values ?? []).map(String), text: c.text ?? '' };
+        if (!known(k) || !c || typeof c !== 'object') continue;
+        const cond: Cond = Array.isArray(c) ? { op: 'is', values: c.map(String), text: '' }
+          : { op: c.op ?? 'is', values: Array.isArray(c.values) ? c.values.map(String) : [], text: typeof c.text === 'string' ? c.text : '' };
+        if (ops.includes(cond.op)) s.filters[k] = cond;
       }
     }
     if (p.dates) s.dates = { preset: '', from: '', to: '', ...p.dates };
@@ -784,11 +789,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const dirty = isDirty();
     const nameForm = (value = '') => `<form class="dt-view-form" data-dt-view-form><input type="text" maxlength="24" placeholder="${esc(L.viewName)}" aria-label="${esc(L.viewName)}" data-dt-view-name value="${esc(value)}" /><button type="submit">${esc(L.save)}</button></form>`;
     viewsEl.innerHTML = views.map((v, i) => naming === i ? nameForm(v.name)
-      : `<button type="button" class="dt-view${i === activeView ? ' is-active' : ''}" data-dt-view="${i}" aria-pressed="${i === activeView}"${i === activeView ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${esc(v.name)}${i === activeView && dirty ? '<span class="dt-view-dot" title="${esc(L.changed)}"></span>' : ''}</button>`).join('') +
+      : `<button type="button" class="dt-view${i === activeView ? ' is-active' : ''}" data-dt-view="${i}" aria-pressed="${i === activeView}"${i === activeView ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${esc(v.name)}${i === activeView && dirty ? `<span class="dt-view-dot" title="${esc(L.changed)}"></span>` : ''}</button>`).join('') +
       (naming === 'new' ? nameForm()
         : !dirty ? ''
         : `<button type="button" class="dt-view-add" data-dt-add-view aria-label="${esc(L.addView)}">${icon.plus}<span class="dt-view-add-label">${esc(L.addView)}</span></button>`);
-    if (naming !== false) { const n = viewsEl.querySelector<HTMLInputElement>('[data-dt-view-name]')!; n.focus(); n.select(); }
+    if (naming !== false) { const n = viewsEl.querySelector<HTMLInputElement>('[data-dt-view-name]'); n?.focus(); n?.select(); }
     if (shownLayout === 'rows') freezeColumns(cols);
     notify();
   }
@@ -1291,6 +1296,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     state.filters = {};
   };
   const switchTo = (next: State) => {
+    naming = false;
     state = copy(next);
     searchInput.value = state.search;
     page = 0;
@@ -1763,6 +1769,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setState(input: TableStateInput) {
       clearTimeout(searchTimer);
       if (input.view !== undefined) {
+        naming = false;
         const i = views.findIndex((v) => v.name === input.view);
         if (i >= 0) { activeView = i; state = copy(views[i].state); page = 0; }
       }
@@ -1785,6 +1792,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     clearSelection() { selected.clear(); render(); },
     getViews: publicViews,
     setViews(next: SavedView[]) {
+      // Naming or renaming a view stops: the view it was for may have gone or moved
+      naming = false;
       const current = views[activeView].name;
       views = [views[0], ...next.map((v) => ({ name: v.name, state: normalise(v.state, fresh()) }))];
       // Stay on the same view if it's still there (by name), else All
