@@ -315,6 +315,35 @@ async function until(fn, ms = 3000) {
     await ctl.locator('[data-dt-deselect]').click();
     await button('reset').click();
   });
+  await check('rows with nothing to sort by go last, whichever way the sort runs', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      const names = () => [...document.querySelectorAll('#control [data-dt-body] .dt-name > span:last-child')].map((s) => s.textContent);
+      const all = () => { const out = []; for (let p = 0; p < 3; p++) { t.setState({ page: p }); out.push(...names()); } return out; };
+      // Doctor becomes a number for most rows, nothing for a few; two rows lose their received date
+      const rows = keep.map((r, i) => ({ ...r, doctor: [3, 10, 20].includes(i) ? (i === 3 ? '' : i === 10 ? null : undefined) : i - 30, received: i === 5 || i === 40 ? null : r.received }));
+      t.setRows(rows);
+      const gone = [rows[3].name, rows[10].name, rows[20].name];
+      const out = {};
+      for (const dir of [1, -1]) {
+        t.setState({ sort: [{ key: 'doctor', dir }] });
+        out[`doctor ${dir}`] = all().slice(-3).sort().join() === [...gone].sort().join();
+        t.setState({ sort: [{ key: 'received', dir }] });
+        out[`received ${dir}`] = all().slice(-2).sort().join() === [rows[5].name, rows[40].name].sort().join();
+      }
+      // Ties broken by the date: no date goes last in its group
+      t.setState({ sort: [{ key: 'urgency', dir: 1 }] });
+      const order = all();
+      const group = order.filter((n) => rows.find((r) => r.name === n).urgency === rows[5].urgency);
+      out['date tie-break'] = group[group.length - 1] === rows[5].name || group[group.length - 2] === rows[5].name;
+      t.setRows(keep);
+      return out;
+    });
+    const wrong = Object.entries(got).filter(([, ok]) => !ok).map(([k]) => k);
+    expect(!wrong.length, `missing values not last for: ${wrong.join(', ')}`);
+    await button('reset').click();
+  });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
     const title = await ctl.locator('.dt-view-dot').getAttribute('title');

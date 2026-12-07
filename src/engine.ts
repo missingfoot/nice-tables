@@ -603,6 +603,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : valueText(r[k]))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
   const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v ?? '');
+  // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
+  const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
+  const sortKey = (v: string | number) => (missing(v) ? null : v);
 
   // For speed on big tables, a few things are worked out once and kept until the rows change: each row's search text,
   // the rows in sorted order (sorted once per sort, each row's sort keys looked up once), and the last result, so
@@ -627,18 +630,23 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
-      return { dir, val: (r: Row) => (col?.sortValue ? col.sortValue(r) : rank ? rank[String(r[key])] ?? 99 : sortable(r[key])) };
+      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : sortKey(sortable(r[key]))) };
     });
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
-    const dates = dateKey ? list.map((e) => e.row[dateKey] as number) : null;
+    const dates = dateKey ? list.map((e) => { const d = Number(e.row[dateKey] ?? NaN); return Number.isFinite(d) ? d : null; }) : null;
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
-        if (x !== y) return (x < y ? -1 : 1) * dirs[l];
+        if (x === y) continue;
+        if (x === null || y === null) return x === null ? 1 : -1;
+        return (x < y ? -1 : 1) * dirs[l];
       }
-      if (dates) return dates[j] - dates[i];
+      if (dates && dates[i] !== dates[j]) {
+        const a = dates[i], b = dates[j];
+        return a === null ? 1 : b === null ? -1 : b - a;
+      }
       const a = list[i].row.id, b = list[j].row.id;
       return a < b ? -1 : a > b ? 1 : 0;
     });

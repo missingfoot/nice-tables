@@ -238,7 +238,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `format` | `(v: Value, row: Row) => string` | How a text cell shows the value, like "12 h". Text filters match both the stored and the shown value. Optional. |
 | `align` | `'left' \| 'center' \| 'right'` | Where the value sits. Numbers and money default to the right. Optional. |
 | `width` | `number` | A starting width in pixels. Dragging the header's edge still changes it. Optional. |
-| `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Optional. |
+| `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Rows with nothing to sort by (no value, an empty string or list, or NaN) go last, whichever way the sort runs. Optional. |
 | `searchValue` | `(row) => string` | What the search box finds in this column (if it's in `search`), if not the value. Optional. |
 | `filterValue` | `(row) => string \| string[]` | What filters match, if not the value. With several, any of them can match. Optional. |
 | `exportValue` | `(row) => string \| number` | What goes in the CSV, if not the value. Optional. |
