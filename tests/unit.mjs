@@ -130,17 +130,11 @@ check('cells.date takes a pattern, a name or Intl options; a column can set date
   expect(dateOf(625104000, 'seconds') === t && dateOf(new Date(t), 'seconds') === t, 'dateOf in seconds');
   expect(Number.isNaN(dateOf(8.64e15, 'seconds')), 'seconds out of range');
 });
-check('a month next to a day takes the locale\'s form there (Polish, Russian); on its own, its own name', () => {
-  const t = Date.UTC(2025, 8, 3);
-  const cases = [['pl-PL', 'ukLong', '3 września 2025'], ['ru-RU', 'ukLong', '3 сентября 2025'], ['pl-PL', 'longMonthYear', 'wrzesień 2025'],
-    ['ru-RU', 'longMonthYear', 'сентябрь 2025'], ['en-GB', 'ukLong', '3 September 2025'], ['fi-FI', 'D MMM', '3 syys']];
-  for (const [l, f, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
-});
-check('a month beside a day is only used when it is one word: not with a preposition, not a number in any numerals', () => {
+check('patterns use a month\'s name on its own, and numbers in Latin digits; locale styles write it grammatically', () => {
   const apr = Date.UTC(2025, 3, 3), sep = Date.UTC(2025, 8, 3);
-  const cases = [['ca-ES', 'ukLong', apr, '3 abril 2025'], ['ca-ES', 'ukLong', sep, '3 setembre 2025'], ['gd', 'ukLong', apr, '3 An Giblean 2025'],
-    ['fi-FI-u-nu-arab', 'D MMM', sep, '3 syys'], ['fi-FI-u-nu-arab', 'D MMMM', sep, '3 syyskuuta'], ['ja-JP-u-nu-fullwide', 'D MMMM', apr, '3 ４月'],
-    ['zh-CN-u-nu-hanidec', 'D MMMM', apr, '3 四月'], ['pl-PL', 'ukLong', sep, '3 września 2025'], ['ru-RU', 'ukLong', sep, '3 сентября 2025']];
+  const cases = [['pl-PL', 'ukLong', sep, '3 wrzesień 2025'], ['ru-RU', 'ukLong', sep, '3 сентябрь 2025'], ['ca-ES', 'ukLong', apr, '3 abril 2025'],
+    ['gd', 'ukLong', apr, '3 An Giblean 2025'], ['fi-FI-u-nu-arab', 'D MMMM', sep, '3 syyskuu'], ['ja-JP-u-nu-fullwide', 'D MMMM', apr, '3 ４月'],
+    ['en-GB', 'ukLong', sep, '3 September 2025'], ['pl-PL', 'long', sep, '3 września 2025'], ['ru-RU', 'long', sep, '3 сентября 2025 г.']];
   for (const [l, f, t, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
 });
 check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {

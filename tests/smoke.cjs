@@ -669,7 +669,7 @@ async function until(fn, ms = 3000) {
     expect(got.usDateTime.chip === 'Oct 23, 1989 – Oct 30, 1989', `usDateTime (en-US): ${got.usDateTime.chip}`);
     expect(got.time.csv.includes('Ada,1989-10-23\r\n') && got.time.csv.includes('Bo,1989-10-24T14:05:09.000Z'), `csv: ${JSON.stringify(got.time.csv)}`);
   });
-  await check('a date column holding text or objects warns once per column (a value that throws counts); hooked columns are left alone', async () => {
+  await check('a date column holding text or objects warns once per column, also when it arrives later (a value that throws counts); hooked columns other than config.date\'s are left alone', async () => {
     const got = await page.evaluate(() => {
       const el = document.createElement('div');
       document.body.append(el);
@@ -681,13 +681,16 @@ async function until(fn, ms = 3000) {
         const revoked = Proxy.revocable({}, {}); revoked.revoke();
         const throwing = { id: 3, name: 'Cy', at: 0, tbc: 'TBC', due: 0, when: revoked.proxy };   // looking at it throws
         const rows = [{ id: 1, name: 'Ada', at: '2025-03-01', due: { valueOf: () => 0 }, when: 0, tbc: 'TBC' }, { id: 2, name: 'Bo', at: Date.UTC(2025, 2, 1), due: new Date(0), when: 0, tbc: 0 }, throwing];
+        const good = [{ id: 9, name: 'Di', at: 0, due: 0, when: 0, tbc: 0 }];
         t = window.demoTables.mountTable(el, {
-          name: 'Warn', noun: ['row', 'rows'], title: 'name', layout: 'rows',
-          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At' }, { key: 'due', label: 'Due', type: 'date' }, { key: 'when', label: 'When', type: 'date' },
+          name: 'Warn', noun: ['row', 'rows'], title: 'name', layout: 'rows', rows: good,
+          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', sortValue: (r) => String(r.at) }, { key: 'due', label: 'Due', type: 'date' }, { key: 'when', label: 'When', type: 'date' },
             { key: 'tbc', label: 'TBC', type: 'date', sortValue: (r) => (typeof r.tbc === 'number' ? r.tbc : Infinity) }],
-          rows, search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+          search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
           date: { key: 'at', label: 'At', today: Date.UTC(2026, 0, 1), earliest: Date.UTC(2020, 0, 1) },
         });
+        if (warnings.length) return ['warned on good rows', ...warnings];
+        t.setRows(rows.slice());
         t.setRows(rows.slice());
         t.setState({ search: 'a' });
         return warnings;
@@ -700,7 +703,7 @@ async function until(fn, ms = 3000) {
     expect(of('at').length === 1 && of('due').length === 1 && of('when').length === 1 && of('tbc').length === 0 && got.length === 3, JSON.stringify(got));
     expect(of('at')[0] === 'nice-tables: column "at" has values that aren\'t dates (text or objects); store a timestamp or a Date (see README: Dates)', of('at')[0]);
   });
-  await check('export: text a spreadsheet would run as a formula is made inert; a throwing exportValue falls back to the value, said once', async () => {
+  await check('export: formulas made inert (not plain numbers or phone numbers, headers too); hooks that throw fall back; odd values give nothing', async () => {
     const got = await page.evaluate(() => {
       const el = document.createElement('div');
       document.body.append(el);
@@ -709,11 +712,20 @@ async function until(fn, ms = 3000) {
       console.error = (...a) => errs.push(String(a[0]));
       let csv = '', t;
       try {
+        const revoked = Proxy.revocable({}, {}); revoked.revoke();
+        const d = Date.UTC(2025, 0, 1);
         t = window.demoTables.mountTable(el, {
           name: 'Csv', noun: ['row', 'rows'], title: 'name', layout: 'rows',
-          columns: [{ key: 'name', label: 'Name' }, { key: 'n', label: 'N' }, { key: 'x', label: 'X', exportValue: (r) => { if (r.id === 2) throw new Error('no'); return r.id === 3 ? null : r.x; } }, { key: 'when', label: 'When' }],
-          rows: [{ id: 1, name: '=SUM(A1)', n: -5, x: '@cmd', when: new Date(Date.UTC(-1, 0, 1)) },
-            { id: 2, name: '+1', n: -3, x: '-2', when: 'ok' }, { id: 3, name: '\tTab', n: 0, x: 'y', when: '' }, { id: 4, name: 'Plain', n: 1, x: 'a-b', when: 'x' }],
+          columns: [{ key: 'name', label: 'Name' }, { key: 'n', label: 'N' },
+            { key: 'x', label: 'X', exportValue: (r) => { if (r.id === 2) throw new Error('no'); return r.id === 3 ? null : r.x; } },
+            { key: 'when', label: 'When' },
+            { key: 'd', label: '=Total', type: 'date', exportValue: () => { throw new Error('no'); } }],
+          rows: [{ id: 1, name: '=SUM(A1)', n: -5, x: '@cmd', when: new Date(Date.UTC(-1, 0, 1)), d: Date.UTC(2025, 0, 1, 9, 30) },
+            { id: 2, name: '+44 (0)20 7946-0000', n: -3, x: '-2', when: 'ok', d },
+            { id: 3, name: '\tTab', n: 0, x: 'y', when: '', d },
+            { id: 4, name: 'Plain', n: 1, x: new Date(Date.UTC(2025, 2, 1)), when: ['a', 'b'], d },
+            { id: 5, name: '-cmd', n: 2, x: ['p', 'q'], when: Object.create(null), d },
+            { id: 6, name: 'Revoked', n: 3, x: '+1.5e3', when: revoked.proxy, d }],
           search: ['name'], filters: [], tone: {}, sort: { key: 'n', dir: 1 }, views: [], actions: [], card: {},
           onExport: (text) => { csv = text; },
         });
@@ -725,12 +737,10 @@ async function until(fn, ms = 3000) {
         try { t?.destroy(); } finally { el.remove(); }
       }
     });
-    const [, a, b, c, d] = got.lines;
-    expect(a === "'=SUM(A1),-5,'@cmd,-000001-01-01", `row 1: ${a}`);
-    expect(b === "'+1,-3,'-2,ok", `row 2: ${b}`);
-    expect(c === '"\'\tTab",0,,' || c === "'\tTab,0,,", `row 3: ${JSON.stringify(c)}`);
-    expect(d === 'Plain,1,a-b,x', `row 4: ${d}`);
-    expect(got.errs.filter((e) => e.includes('exportValue hook for column "x" threw; showing the stored value instead')).length === 1, JSON.stringify(got.errs));
+    const want = ["Name,N,X,When,'=Total", "'=SUM(A1),-5,'@cmd,'-000001-01-01,2025-01-01T09:30:00.000Z", '+44 (0)20 7946-0000,-3,-2,ok,2025-01-01',
+      "'\tTab,0,,,2025-01-01", 'Plain,1,2025-03-01,a; b,2025-01-01', "'-cmd,2,p; q,,2025-01-01", 'Revoked,3,+1.5e3,,2025-01-01'];
+    want.forEach((w, i) => expect(got.lines[i] === w, `line ${i}: ${JSON.stringify(got.lines[i])}, not ${JSON.stringify(w)}`));
+    for (const k of ['x', 'd']) expect(got.errs.filter((e) => e.includes(`exportValue hook for column "${k}" threw; showing the column's value instead`)).length === 1, JSON.stringify(got.errs));
   });
   await check('a dateFormat that throws (bad Intl options): the search, card corner and chip still work', async () => {
     const got = await page.evaluate(() => {

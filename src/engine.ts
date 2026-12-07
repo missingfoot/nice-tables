@@ -328,28 +328,31 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Bumped whenever the rows change, so what's worked out from them (search text, sort order, results) is redone
   let dataVersion = 0;
   // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
-  // Columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on purpose). Each
-  // column is checked once, on the first rows it's given (not on every change of rows)
+  // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
+  // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
+  // rows change (setRows, a server page), until it has warned, a column's first 200 values are looked at
   const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])]
-    .filter((k) => k && !columns.some((c) => c.key === k && (c.sortValue || c.filterValue)));
-  const checked = new Set<string>();
+    .filter((k) => k && (k === dateKey || !columns.some((c) => c.key === k && (c.sortValue || c.filterValue))));
+  const warnedDates = new Set<string>();
   const notDate = (v: unknown) => {
     try {
       return (typeof v === 'string' && v !== '') || (v !== null && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Date]');
     } catch { return true; }   // a value that throws when looked at isn't a date
   };
   const checkDates = () => {
-    if (!rows.length) return;
     for (const key of dateKeys) {
-      if (checked.has(key)) continue;
-      checked.add(key);
-      let bad = false;
+      if (warnedDates.has(key)) continue;
+      let bad = false, seen = 0;
       for (const r of rows) {
         let v: unknown;
         try { v = r[key]; } catch { bad = true; break; }
+        if (v === null || v === undefined || v === '') continue;
         if (notDate(v)) { bad = true; break; }
+        if (++seen >= 200) break;
       }
-      if (bad) console.warn(`nice-tables: column "${key}" has values that aren't dates (text or objects); store a timestamp or a Date (see README: Dates)`);
+      if (!bad) continue;
+      warnedDates.add(key);
+      console.warn(`nice-tables: column "${key}" has values that aren't dates (text or objects); store a timestamp or a Date (see README: Dates)`);
     }
   };
   const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; checkDates(); };
@@ -1383,24 +1386,40 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const field = (v: Value) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const line = (vals: Value[]) => vals.map(field).join(',');
     // Text a spreadsheet would run as a formula (=, +, -, @, a tab or a carriage return first) gets a ' in front
-    const inert = (s: string) => (/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
-    const stored = (v: Value): string | number =>
-      typeof v === 'number' ? v : Object.prototype.toString.call(v) === '[object Date]' ? textOfValue(v) : inert(textOfValue(v, '; '));
+    // Text a spreadsheet would run as a formula gets a ' in front: =, @, a tab or a carriage return first, or + or -
+    // followed by anything but a plain number ('-5', '1.5e3') or a phone number ('+44 (0)20 7946-0000'). That
+    // includes ISO dates with a long year ('+020000-01-01')
+    const inert = (s: string) => {
+      if (!/^[=+\-@\t\r]/.test(s)) return s;
+      const t = s.trim();
+      return /^[+-]?(\d+([.,]\d+)*|\.\d+)([eE][+-]?\d+)?$/.test(t) || /^\+[\d\s().-]+$/.test(t) ? s : `'${s}`;
+    };
+    // A value as stored: a number as it is, Dates as ISO (lists joined), anything that can't be read as ''
+    const stored = (v: unknown): string | number => {
+      try {
+        if (v === null || v === undefined) return '';
+        if (typeof v === 'number') return v;
+        return inert(textOfValue(v, '; '));
+      } catch { return ''; }
+    };
     const value = (c: Column, r: Row): string | number => {
-      const v = r[c.key];
-      // The app's exportValue; if it throws, the stored value (and the console says so, once)
+      let v: Value;
+      try { v = r[c.key]; } catch { return ''; }
+      // The app's exportValue (a Date or list in it is written as stored ones are); if it throws, the column's value
+      // as usual (and the console says so, once)
       if (c.exportValue) {
         const failed = {};
-        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, 'the stored value');
-        if (x === failed) return stored(v);
-        return x === null || x === undefined ? '' : typeof x === 'number' ? x : inert(String(x));
+        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "the column's value");
+        if (x !== failed) return stored(x);
       }
       // Dates in ISO 8601 (UTC), whatever their dateFormat: YYYY-MM-DD at midnight, else in full, as
       // 2025-03-01T09:30:00.000Z (Dates in other columns are written the same way)
-      if (isDateCol(c.key) && Number.isFinite(dateAt(v, c.key))) return isoText(dateAt(v, c.key));
+      let t = NaN;
+      try { t = isDateCol(c.key) ? dateAt(v, c.key) : NaN; } catch { /* not a date */ }
+      if (Number.isFinite(t)) return inert(isoText(t));
       return stored(v);
     };
-    return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
+    return [line(cols.map((c) => inert(String(c.label)))), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }
   function exportRows(which: ExportRequest['which']) {
     const request: ExportRequest = { which, columns: visible().map((c) => c.key) };

@@ -146,13 +146,22 @@ export type DateFormat = keyof typeof dateFormats | 'short' | 'medium' | 'long' 
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 const named = (d: Date, locale: string, options: Intl.DateTimeFormatOptions) => formatter<Intl.DateTimeFormat>('d', locale, { ...options, timeZone: 'UTC' }).format(d);
-// Each token, in UTC; month and day names in the table's locale
+// A month's name on its own (the stand-alone form), kept per locale, form and month. Patterns put words together as
+// written: for a month that changes form next to a day (Polish, Russian, Czech), use a locale style instead
+const months = new Map<string, string>();
+const monthName = (d: Date, locale: string, form: 'long' | 'short') => {
+  const key = `${locale}|${form}|${d.getUTCMonth()}`;
+  let s = months.get(key);
+  if (s === undefined) months.set(key, (s = named(d, locale, { month: form })));
+  return s;
+};
+// Each token, in UTC; month and day names in the table's locale, numbers in Latin digits
 const tokens: Record<string, (d: Date, locale: string) => string> = {
   YYYY: (d) => { const y = d.getUTCFullYear(); return y < 0 ? `-${pad(-y, 4)}` : pad(y, 4); },
   YY: (d) => pad(((d.getUTCFullYear() % 100) + 100) % 100),
   Q: (d) => String(Math.floor(d.getUTCMonth() / 3) + 1),
-  MMMM: (d, l) => named(d, l, { month: 'long' }),
-  MMM: (d, l) => named(d, l, { month: 'short' }),
+  MMMM: (d, l) => monthName(d, l, 'long'),
+  MMM: (d, l) => monthName(d, l, 'short'),
   MM: (d) => pad(d.getUTCMonth() + 1),
   M: (d) => String(d.getUTCMonth() + 1),
   DD: (d) => pad(d.getUTCDate()),
@@ -167,16 +176,6 @@ const tokens: Record<string, (d: Date, locale: string) => string> = {
   ss: (d) => pad(d.getUTCSeconds()),
   A: (d) => (d.getUTCHours() < 12 ? 'AM' : 'PM'),
 };
-// A month name beside a day, as the locale writes it there: Polish "3 września", not the "wrzesień" of a month on its
-// own. Only when that's one word: where the locale puts a preposition with it (Catalan "d’abril", Gaelic "dhen
-// Ghiblean") or gives a number (Finnish short months, Japanese, Chinese numerals), the name on its own is used
-const monthPart = (d: Date, locale: string, month: 'long' | 'short' | 'numeric') =>
-  formatter<Intl.DateTimeFormat>('d', locale, { day: 'numeric', month, timeZone: 'UTC' }).formatToParts(d).find((p) => p.type === 'month')?.value;
-const monthBesideDay = (d: Date, locale: string, month: 'long' | 'short') => {
-  const part = monthPart(d, locale, month);
-  const oneWord = !!part && !/[\s'’]/.test(part) && !/^\p{Nd}+$/u.test(part) && part !== monthPart(d, locale, 'numeric');
-  return oneWord ? part : named(d, locale, { month });
-};
 // The longest token first, so MMMM isn't read as MM twice; [anything] is literal
 const tokenRe = /\[([^\]]*)\]|YYYY|YY|Q|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|ss|A/g;
 // The tokens in a pattern (not what's in brackets)
@@ -187,11 +186,9 @@ const compile = (pattern: string) => {
   if (parts) return parts;
   parts = [];
   let at = 0;
-  const withDay = tokensIn(pattern).some((t) => t === 'D' || t === 'DD');
   for (const m of pattern.matchAll(tokenRe)) {
     if (m.index! > at) parts.push(pattern.slice(at, m.index));
-    const month = withDay && (m[0] === 'MMMM' ? 'long' : m[0] === 'MMM' ? 'short' : '');
-    parts.push(m[1] !== undefined ? m[1] : month ? (d: Date, l: string) => monthBesideDay(d, l, month) : tokens[m[0]]);
+    parts.push(m[1] !== undefined ? m[1] : tokens[m[0]]);
     at = m.index! + m[0].length;
   }
   if (at < pattern.length) parts.push(pattern.slice(at));
