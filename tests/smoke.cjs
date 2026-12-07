@@ -515,6 +515,26 @@ async function until(fn, ms = 3000) {
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '26–50 of 49998', null, { timeout: 5000 });
     expect(await rows(srv).count() === 25, 'rows did not come back');
   });
+  await check('while the next page loads, the range still describes the rows on show', async () => {
+    await srv.locator('[data-dt-page="next"]').click();
+    const during = await srv.evaluate((t) => ({ loading: t.hasAttribute('data-loading'), range: t.querySelector('[data-dt-range]').textContent }));
+    expect(during.loading, 'already loaded (the test needs the pause)');
+    expect(during.range === '26–50 of 49998', `range while loading: ${during.range}`);
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '51–75 of 49998', null, { timeout: 5000 });
+  });
+  await check('a source that answers with something other than a page fails with Try again, and says why', async () => {
+    const before = errors.length;
+    await page.evaluate(() => { window.demoTables.source.malformed = true; });
+    await srv.locator('[data-dt-page="next"]').click();
+    await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+    expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
+    const said = errors.slice(before);
+    expect(said.some((e) => e.includes('the source must resolve to { rows: Row[], total: number }')), `errors: ${said.join(' | ')}`);
+    expect(!said.some((e) => /Uncaught|unhandled/i.test(e)), `unhandled: ${said.join(' | ')}`);
+    await page.evaluate(() => { window.demoTables.source.malformed = false; });
+    await srv.locator('[data-dt-retry]').click();
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '76–100 of 49998', null, { timeout: 5000 });
+  });
 
   console.log('Custom cells');
   const cellsT = page.locator('#cells .dt');
@@ -827,7 +847,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to'));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 

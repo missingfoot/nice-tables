@@ -539,10 +539,10 @@ type TablePage = { rows: Row[]; total: number };
 
 How it behaves:
 
-- While a page loads, the rows on show stay, dimmed after a moment, and a thin bar runs along the top of the footer. The table keeps its height, so nothing jumps.
+- While a page loads, the rows on show stay, dimmed after a moment, and a thin bar runs along the top of the footer. The table keeps its height, so nothing jumps, and the range ("1–25 of 500") stays that of the rows on show until the new page arrives.
 - A new query aborts the one before (pass `query.signal` to `fetch`), and a late answer to an old query is ignored.
 - The search waits 250ms after the last key before asking (`searchDelay`).
-- If the source throws or rejects, the table says it couldn't load the rows and offers Try again.
+- If the source throws or rejects, the table says it couldn't load the rows and offers Try again. An answer that isn't `{ rows: Row[], total: number }` counts as a failure too, with an error in the console saying what came back.
 - The pager counts pages from `total`. If a page comes back past the end (after rows were removed, say), the table asks for the last page instead.
 - The selection is kept across pages and queries. "Select all" in the header selects the page on show.
 - Rows selected with `setSelection` that aren't on the page stay selected. Until their page arrives, an action gets them as `{ id }` only.

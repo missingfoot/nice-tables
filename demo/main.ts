@@ -79,7 +79,7 @@ const serverTable = mountTable(document.getElementById('server')!, {
   },
 });
 // The instances, to try in the browser's console (and for the smoke test)
-Object.assign(window, { demoTables: { control, server: serverTable, booked: () => booked } });
+Object.assign(window, { demoTables: { control, server: serverTable, source: server, booked: () => booked } });
 document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
   server.fail = (e.target as HTMLInputElement).checked;
 });

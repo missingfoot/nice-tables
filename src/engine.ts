@@ -774,7 +774,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         : why === 'loading' ? `<span data-dt-empty-text>${esc(L.loading)}</span>`
         : `<span data-dt-empty-text>${esc(L.noMatch(plural))}</span> <button type="button" data-dt-clear>${esc(L.clearFilters)}</button>`;
     }
-    range.textContent = why === 'loading' ? L.loading : why === 'failed' ? '' : count && shown.length ? L.range(page * pageSize + 1, page * pageSize + shown.length, count) : L.noResults;
+    // In server mode the rows on show may still be the last page's while the next loads: give their range, not the next's
+    const from = (source ? loadedPage : page) * pageSize;
+    range.textContent = why === 'loading' ? L.loading : why === 'failed' ? '' : count && shown.length ? L.range(from + 1, from + shown.length, count) : L.noResults;
     pageLabel.textContent = L.page(page + 1, pages);
     pageCount = pages;
     $<HTMLButtonElement>('[data-dt-page="prev"]').disabled = page === 0;
@@ -870,6 +872,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // old query never replaces a newer one. While it loads, the rows on show stay (dimmed), so nothing jumps
   let total = 0;
   let loadedKey: string | null = null;   // the query the rows on show answer
+  let loadedPage = 0;                    // and the page they are, so the range doesn't run ahead of them
   let wantedKey = '';                    // the query asked for last
   let loader: AbortController | null = null;
   let failed = false;
@@ -900,22 +903,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     };
     let answer: Promise<TablePage>;
     try { answer = Promise.resolve(source!({ ...q, signal: ask.signal })); } catch (err) { answer = Promise.reject(err); }
-    answer.then((res) => {
-      if (ask.signal.aborted || signal.aborted) return;
-      settle();
-      failed = false;
-      total = Math.max(0, Math.round(Number(res.total) || 0));
-      // Past the last page (rows were taken away, say): go to the last page and ask again
-      const pages = Math.max(1, Math.ceil(total / pageSize));
-      if (page > pages - 1) { page = pages - 1; render(); return; }
-      rows = res.rows ?? [];
-      loadedKey = key;
-      reindex();
-      for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
-      render();
-      // Menus that show the page count or the rows on show
-      if (current?.kind === 'pages' || current?.kind === 'export') draw();
-    }, (err) => {
+    const fail = (err: unknown) => {
       if (ask.signal.aborted || signal.aborted) return;
       settle();
       console.error(err);
@@ -923,7 +911,31 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       rows = [];
       reindex();
       render();
-    });
+    };
+    answer.then((res) => {
+      if (ask.signal.aborted || signal.aborted) return;
+      // A wrong answer is a failure, with Try again, not a table stuck on Loading
+      const raw: unknown = res?.total;
+      const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+      if (!res || !Array.isArray(res.rows) || typeof n !== 'number' || !Number.isFinite(n)) {
+        const got = res === null || typeof res !== 'object' ? String(res) : `{ ${Object.keys(res).join(', ')} }`;
+        throw new TypeError(`nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`);
+      }
+      settle();
+      failed = false;
+      total = Math.max(0, Math.round(n));
+      // Past the last page (rows were taken away, say): go to the last page and ask again
+      const pages = Math.max(1, Math.ceil(total / pageSize));
+      if (page > pages - 1) { page = pages - 1; render(); return; }
+      rows = res.rows;
+      loadedKey = key;
+      loadedPage = page;
+      reindex();
+      for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
+      render();
+      // Menus that show the page count or the rows on show
+      if (current?.kind === 'pages' || current?.kind === 'export') draw();
+    }).catch(fail);
   }
 
   // Menus: one popover, anchored under whatever opened it

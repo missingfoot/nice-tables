@@ -12,6 +12,8 @@ const urgencyRank: Record<string, number> = { Critical: 0, High: 1, Standard: 2 
 export const server = {
   /** Every answer fails while this is on */
   fail: false,
+  /** Every answer is undefined, not a page, while this is on (for the tests: a source with a bug) */
+  malformed: false,
   /** Queries asked, and how many of them the table gave up on (aborted) because a newer one came along */
   asked: 0,
   aborted: 0,
@@ -58,6 +60,7 @@ async function source(q: TableQuery): Promise<TablePage> {
   q.signal.addEventListener('abort', () => { server.aborted++; server.onLog(`#${n} aborted (a newer query replaced it)`); }, { once: true });
   await wait(250 + Math.random() * 350, q.signal);
   if (server.fail) throw new Error('The demo server is down (as asked)');
+  if (server.malformed) return undefined as unknown as TablePage;
   const all = answer(q);
   server.onLog(`#${n} page ${q.page + 1}, ${q.pageSize} a page: ${all.length} match${q.search ? `, search "${q.search}"` : ''}`);
   // Copies, as they'd arrive over the network
