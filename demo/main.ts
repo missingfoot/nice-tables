@@ -26,6 +26,7 @@ const said = { state: '', selection: '', clicked: '' };
 const show = () => { readout.textContent = [said.state, said.selection, said.clicked].filter(Boolean).join('\n'); };
 const base = referrals();
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+let booked = 0;   // how many times Mark booked has run
 const control = mountTable(document.getElementById('control')!, {
   ...base,
   initialViews: kept ?? undefined,
@@ -34,7 +35,7 @@ const control = mountTable(document.getElementById('control')!, {
     {
       id: 'booked', label: 'Mark booked', icon: 'done',
       // As if saving to a server first: the table waits, then redraws
-      apply: async (picked) => { await wait(400); picked.forEach((x) => (x.status = 'Booked')); },
+      apply: async (picked) => { booked++; await wait(400); picked.forEach((x) => (x.status = 'Booked')); },
       done: () => 'marked as booked',
       disabled: (x) => x.status === 'Booked',
     },
@@ -78,7 +79,7 @@ const serverTable = mountTable(document.getElementById('server')!, {
   },
 });
 // The instances, to try in the browser's console (and for the smoke test)
-Object.assign(window, { demoTables: { control, server: serverTable } });
+Object.assign(window, { demoTables: { control, server: serverTable, booked: () => booked } });
 document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
   server.fail = (e.target as HTMLInputElement).checked;
 });

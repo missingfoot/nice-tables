@@ -123,7 +123,7 @@ Each element gets a React root of its own in its cell, unmounted when the cell i
 | `setState(partial)` | Changes any part of the state, as if the visitor had. |
 | `getSelection()` | The selected rows' ids, in the order they were picked. |
 | `getSelectedRows()` | The selected rows. |
-| `setSelection(ids)` | Selects these rows (ids of rows the table doesn't have are ignored). |
+| `setSelection(ids)` | Selects these rows. Ids of rows the table doesn't have are ignored, except in server mode, where they stay selected until their page arrives (`getSelection` includes them, `getSelectedRows` doesn't yet). |
 | `clearSelection()` | Selects nothing. |
 | `getViews()` | The saved views after All, as `SavedView`s. |
 | `setViews(views)` | Replaces them. The table stays on the same view if it's still there, else goes to All. |
@@ -364,7 +364,7 @@ For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, a
 | `icon` | `keyof typeof icon` | One of the built-in icons: `check`, `x`, `right`, `left`, `up`, `down`, `plus`, `more`, `person`, `done`, `archive`, `export`, `undo`, `pencil`, `trash`, `move`, `star`, `chevron`, `filter`, `pin`, `hide`, `width`. |
 | `options` | `string[]` | Choices that open in a submenu, like who to assign to. Optional. |
 | `removes` | `boolean` | Takes the rows away, like Archive. Shown last in a row's menu, under a line. Optional. |
-| `apply` | `(rows: Row[], option?: string) => void \| Promise<void>` | Changes the rows (change them in place). It can return a promise: the table waits (marked busy), then redraws; if it fails, the table says "Couldn't finish …" and changes nothing. For `removes` it's optional, and the rows go once it's done. Optional. |
+| `apply` | `(rows: Row[], option?: string) => void \| Promise<void>` | Changes the rows (change them in place). It can return a promise: the table waits (marked busy), then redraws; if it fails, the table says "Couldn't finish …" and changes nothing. While it runs, the action buttons are off and a second click does nothing, so `apply` runs once. For `removes` it's optional, and the rows go once it's done. Optional. |
 | `done` | `(option?: string) => string` | The past tense for the confirmation, like "assigned to Team Beta". The message starts with the row's name or the number of rows. |
 | `disabled` | `(r: Row) => boolean` | Greyed out in a row's menu when it would do nothing. Optional. |
 
@@ -372,7 +372,7 @@ Actions change the table's own copy of the data. To save changes elsewhere, do i
 
 ### Export
 
-Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD and other values as stored. It offers the selected rows (when there are any), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
+Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD and other values as stored. It offers the selected rows (when there are any: all of them, in the table's order, even ones the search or filters hide), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
 
 `onExport(csv, rows, request)` gets the CSV, the rows in it, and an `ExportRequest`:
 
@@ -545,6 +545,7 @@ How it behaves:
 - If the source throws or rejects, the table says it couldn't load the rows and offers Try again.
 - The pager counts pages from `total`. If a page comes back past the end (after rows were removed, say), the table asks for the last page instead.
 - The selection is kept across pages and queries. "Select all" in the header selects the page on show.
+- Rows selected with `setSelection` that aren't on the page stay selected. Until their page arrives, an action gets them as `{ id }` only.
 - After an action's `apply`, the table asks for the page again. For `removes` actions, `apply` should take the rows away on the server; the table doesn't remove them itself.
 - `setRows` and `refresh()` ask for the page again; `getRows()` gives the page on show.
 - Filter values can be fetched too: see [Filter](#filter). Export: see [Export](#export).

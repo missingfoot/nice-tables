@@ -262,6 +262,59 @@ async function until(fn, ms = 3000) {
     await button('forget').click();
     expect((await page.locator('#control [data-dt-view]').allTextContents()).join() === 'All,Urgent', 'setViews did not replace');
   });
+  await check('an action under way can\'t run again: a double click applies once, and the buttons are off meanwhile', async () => {
+    const before = await page.evaluate(() => window.demoTables.booked());
+    await ctl.locator('[data-dt-body] [data-dt-select]').nth(3).check();
+    const btn = ctl.locator('[data-dt-bulk-do="booked"]');
+    await btn.dblclick();
+    await page.waitForFunction(() => document.querySelector('#control [data-dt-bulk-do="booked"]')?.disabled === true, null, { timeout: 1000 }).catch(() => {});
+    const offMeanwhile = await btn.evaluate((b) => b.disabled).catch(() => false);
+    // The row's own menu, opened again while it runs, has the action off too
+    await ctl.locator('[data-dt-body] [data-dt-row]').nth(3).click();
+    const rowItemOff = await page.locator('#control [data-dt-menu] [data-dt-do="booked"]').evaluate((b) => b.disabled);
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('#control .dt').hasAttribute('aria-busy'), null, { timeout: 3000 });
+    const after = await page.evaluate(() => window.demoTables.booked());
+    expect(after - before === 1, `apply ran ${after - before} times`);
+    expect(offMeanwhile, 'bulk button not disabled while busy');
+    expect(rowItemOff, 'row menu item not disabled while busy');
+    expect(!(await ctl.locator('[data-dt-bulk-do="letter"]').evaluate((b) => b.disabled)), 'buttons still off afterwards');
+    await ctl.locator('[data-dt-deselect]').click();
+  });
+  await check('after refresh(), the selection and actions get the rows\' current objects', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const rs = t.getRows();
+      const id = rs[5].id;
+      t.setSelection([id]);
+      rs[5] = { ...rs[5], name: 'Renamed Patient' };   // replaced, not changed in place
+      t.refresh();
+      return { name: t.getSelectedRows()[0]?.name, same: t.getSelectedRows()[0] === rs[5] };
+    });
+    expect(got.name === 'Renamed Patient' && got.same, `selected row: ${JSON.stringify(got)}`);
+    await button('clear').click();
+  });
+  await check('export of the selected rows has all of them, in the table\'s order, even ones the filters hide', async () => {
+    await button('reset').click();
+    await button('clear').click();
+    const boxes = ctl.locator('[data-dt-body] [data-dt-select]');
+    await boxes.nth(4).check();
+    await boxes.nth(0).check();
+    const names = await ctl.locator('[data-dt-body] .dt-name > span:last-child').allTextContents();
+    const picked = [names[0], names[4]];
+    // Hide one of them with a search
+    await ctl.locator('[data-dt-search]').fill(picked[1]);
+    await until(async () => (await ctl.locator('[data-dt-body] tr').count()) < 5);
+    await ctl.locator('[data-dt-open="export"]').click();
+    const note = await page.locator('#control [data-dt-menu] [data-dt-export="selected"] .dt-opt-note').textContent();
+    expect(note === '2', `menu count ${note}`);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#control [data-dt-menu] [data-dt-export="selected"]').click()]);
+    const csv = fs.readFileSync(await download.path(), 'utf8').trim().split(/\r?\n/);
+    expect(csv.length === 3, `${csv.length - 1} rows exported`);
+    expect(csv[1].includes(picked[0]) && csv[2].includes(picked[1]), `order: ${csv.slice(1).map((l) => l.split(',')[0]).join(' | ')}`);
+    await ctl.locator('[data-dt-deselect]').click();
+    await button('reset').click();
+  });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
     const title = await ctl.locator('.dt-view-dot').getAttribute('title');
@@ -407,6 +460,20 @@ async function until(fn, ms = 3000) {
     await srv.locator('[data-dt-bulk-do="archive"]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '1–25 of 49998', null, { timeout: 5000 });
     expect(await srv.locator('[data-dt-bulk]').isHidden(), 'removed rows still selected');
+  });
+  await check('setSelection in server mode keeps ids that aren\'t on the page', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.server;
+      const here = t.getRows().map((r) => r.id);
+      const away = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26].find((id) => !here.includes(id));
+      t.setSelection([here[0], away]);
+      const out = { ids: t.getSelection(), rows: t.getSelectedRows().map((r) => r.id), here: here[0], away };
+      return out;
+    });
+    expect(got.ids.length === 2 && got.ids.includes(got.away), `ids ${JSON.stringify(got.ids)}`);
+    expect(got.rows.length === 1 && got.rows[0] === got.here, `rows ${JSON.stringify(got.rows)}`);
+    expect(await srv.locator('.dt-bulk-count').textContent() === '2 selected', 'count');
+    await page.evaluate(() => window.demoTables.server.clearSelection());
   });
   await check('when the source fails: a message and Try again', async () => {
     await page.locator('[data-server-fail]').check();

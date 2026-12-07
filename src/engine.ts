@@ -440,6 +440,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let pageCount = 1;
   let shownIds: string[] = [];
   const selected = new Map<string, Row>();   // the selected rows, by key, in the order they were picked
+  // Server mode: ids selected by the app (setSelection) whose rows haven't come from the source yet. Each has a
+  // stand-in { id } in `selected` until its row arrives
+  const unseen = new Set<string>();
+  // A selected row as it is now: the table's current object for it, else the one kept when it was picked
+  const selRow = (k: string) => byKey.get(k) ?? selected.get(k)!;
+  const selectedRows = () => [...selected.keys()].filter((k) => !unseen.has(k)).map(selRow);
+  const selectedIds = () => [...selected.values()].map((r) => r.id);
+  const unselect = (k: string) => { selected.delete(k); unseen.delete(k); };
+  const clearSel = () => { selected.clear(); unseen.clear(); };
+  // An action is under way (its apply hasn't finished): its buttons are off, and another can't start
+  let busy = false;
   // Saved views: All, then the config's presets, or the views the app kept (initialViews) in their place
   let views = [{ name: L.all, state: fresh() }, ...(config.initialViews
     ? config.initialViews.map((v) => ({ name: v.name, state: normalise(v.state, fresh()) }))
@@ -782,7 +793,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         </span>
       </div>
       <div class="dt-bulk-actions">
-        ${actionDefs.map((a) => `<button type="button" class="dt-bulk-btn" data-dt-bulk-do="${a.id}"${a.options ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${icon[a.icon]}${a.label}</button>`).join('')}
+        ${actionDefs.map((a) => `<button type="button" class="dt-bulk-btn" data-dt-bulk-do="${a.id}"${a.options ? ' aria-haspopup="true" aria-expanded="false"' : ''}${busy ? ' disabled' : ''}>${icon[a.icon]}${a.label}</button>`).join('')}
       </div>` : '';
 
     // Saved views: Add view only appears once the table differs from the current view, since there's nothing new to save until then
@@ -810,11 +821,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Doing an action to some rows, from a row's menu or the selection bar
   // apply can return a promise: the table waits (busy) and redraws after; if it fails, it says so and changes nothing
   async function act(a: Action, ids: string[], option?: string) {
-    const picked = ids.map((id) => selected.get(id) ?? byId(id)).filter(Boolean);
-    const who = picked.length === 1 ? nameOf(picked[0]) : many(picked.length);
+    // One at a time: a second click (or the row menu opened again) while one is under way does nothing
+    if (busy) return;
+    const picked = ids.map((id) => byKey.get(id) ?? selected.get(id)).filter((r): r is Row => !!r);
+    const who = picked.length === 1 && picked[0][title] !== undefined ? nameOf(picked[0]) : many(picked.length);
     closeMenu();
     if (a.apply) {
+      busy = true;
       root.setAttribute('aria-busy', 'true');
+      render();   // the action buttons show as off while it runs
       try {
         await a.apply(picked, option);
         reindex();   // it may have changed the rows in place
@@ -823,12 +838,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         say(L.actionFailed(a.label));
         return;
       } finally {
+        busy = false;
         root.removeAttribute('aria-busy');
-        if (signal.aborted) return;   // removed while it was busy
+        if (!signal.aborted) render();
       }
+      if (signal.aborted) return;   // removed while it was busy
     }
     if (a.removes) {
-      ids.forEach((id) => selected.delete(id));
+      ids.forEach(unselect);
       // In server mode the source has taken them away (in apply): asking again shows the page without them
       if (!source) {
         const gone = new Set(ids);
@@ -886,7 +903,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       rows = res.rows ?? [];
       loadedKey = key;
       reindex();
-      for (const r of rows) if (selected.has(keyOf(r))) selected.set(keyOf(r), r);
+      for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
       render();
       // Menus that show the page count or the rows on show
       if (current?.kind === 'pages' || current?.kind === 'export') draw();
@@ -1133,7 +1150,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A row's own menu: the same actions as the selection bar, with anything that takes the row away last
   function rowMenu(id: string) {
     const r = byId(id);
-    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${a.disabled?.(r) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
+    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${busy || a.disabled?.(r) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
     const keep = actionDefs.filter((a) => !a.removes), go = actionDefs.filter((a) => a.removes);
     return `<p class="dt-menu-heading">${esc(nameOf(r))}</p>${keep.map(item).join('')}${go.length ? `<div class="dt-menu-rule"></div>${go.map(item).join('')}` : ''}`;
   }
@@ -1176,7 +1193,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // current view or everything on the server
   function exportMenu() {
     const item = (which: string, label: string, n?: number) => `<button type="button" class="dt-opt" data-dt-export="${which}">${icon.export}<span>${label}</span>${n === undefined ? '' : `<span class="dt-opt-note">${n}</span>`}</button>`;
-    const chosen = selected.size ? item('selected', esc(L.selectedRows), selected.size) : '';
+    const n = selectedRows().length;
+    const chosen = n ? item('selected', esc(L.selectedRows), n) : '';
     if (source) {
       return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
         ${chosen}${rows.length && !failed ? item('page', esc(L.currentPage), rows.length) : ''}${config.onExport ? `${item('view', esc(L.currentView), total)}${item('all', esc(L.allRows(plural)))}` : ''}`;
@@ -1208,7 +1226,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       say(L.exportStarted);
       return;
     }
-    const out = which === 'selected' ? (source ? [...selected.values()] : results().filter((r) => selected.has(keyOf(r))))
+    // The selected rows: all of them (whatever the filters show), in the table's order
+    const out = which === 'selected' ? (source ? selectedRows() : sortedEntries().filter((e) => selected.has(keyOf(e.row))).map((e) => e.row))
       : which === 'page' ? rows.slice()
       : which === 'view' ? results().slice() : rows.slice();
     const csv = toCsv(out);
@@ -1511,6 +1530,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       else act(a, [current.id]);
     } else if ((el = hit('[data-dt-bulk-do]'))) {
       const a = actionById(el.dataset.dtBulkDo!);
+      if (busy) return;
       if (a.options) open(el, { kind: 'choices', action: a.id, ids: [...selected.keys()] }, keyboard);
       else act(a, [...selected.keys()]);
     } else if ((el = hit('[data-dt-choose]')) && current?.kind === 'choices') {
@@ -1525,7 +1545,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       shownIds.forEach((id) => selected.set(id, byId(id)));
       render();
     } else if (hit('[data-dt-deselect]')) {
-      selected.clear();
+      clearSel();
       render();
 
     // Saved views
@@ -1577,10 +1597,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     }
     if (t.matches('[data-dt-select]')) {
       const id = t.dataset.dtSelect!;
-      if (t.checked) selected.set(id, byId(id)); else selected.delete(id);
+      if (t.checked) selected.set(id, byId(id)); else unselect(id);
       render();
     } else if (t.matches('[data-dt-select-all]')) {
-      shownIds.forEach((id) => (t.checked ? selected.set(id, byId(id)) : selected.delete(id)));
+      shownIds.forEach((id) => (t.checked ? selected.set(id, byId(id)) : unselect(id)));
       render();
     }
   }, { signal });
@@ -1745,13 +1765,18 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     told = now;
     if (!was) return;
     if (now.state !== was.state) config.onStateChange?.(publicState());
-    if (now.selection !== was.selection) config.onSelectionChange?.([...selected.values()].map((r) => r.id), [...selected.values()]);
+    if (now.selection !== was.selection) config.onSelectionChange?.(selectedIds(), selectedRows());
     if (now.views !== was.views) config.onViewsChange?.(publicViews());
   }
 
   render();
 
   // The instance: the app's handle on the table
+  // Local mode, after the rows change: the selection holds the rows' current objects, and drops rows that have gone
+  const repoint = () => {
+    for (const k of [...selected.keys()]) { const r = byKey.get(k); if (r) selected.set(k, r); else unselect(k); }
+  };
+
   const destroy = () => stop.abort();
   const instance: TableInstance = Object.assign(destroy, {
     destroy,
@@ -1761,7 +1786,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       rows = next;
       reindex();
       // Keep the selection of rows that are still there, as their new objects
-      for (const id of [...selected.keys()]) { const r = byKey.get(id); if (r) selected.set(id, r); else selected.delete(id); }
+      repoint();
       render();
     },
     getRows: () => rows,
@@ -1782,14 +1807,19 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       closeMenu();
       render();
     },
-    getSelection: () => [...selected.values()].map((r) => r.id),
-    getSelectedRows: () => [...selected.values()],
+    getSelection: selectedIds,
+    getSelectedRows: selectedRows,
     setSelection(ids: Id[]) {
-      selected.clear();
-      for (const id of ids) { const r = byKey.get(String(id)); if (r) selected.set(String(id), r); }
+      clearSel();
+      for (const id of ids) {
+        const k = String(id), r = byKey.get(k);
+        if (r) selected.set(k, r);
+        // Server mode: a row not on this page is kept by its id until it shows up
+        else if (source) { selected.set(k, { id }); unseen.add(k); }
+      }
       render();
     },
-    clearSelection() { selected.clear(); render(); },
+    clearSelection() { clearSel(); render(); },
     getViews: publicViews,
     setViews(next: SavedView[]) {
       // Naming or renaming a view stops: the view it was for may have gone or moved
@@ -1801,7 +1831,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       render();
     },
     refresh() {
-      if (source) load(true); else reindex();
+      if (source) load(true);
+      else { reindex(); repoint(); }
       render();
     },
   });
