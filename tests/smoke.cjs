@@ -541,6 +541,7 @@ async function until(fn, ms = 3000) {
   });
   await check('a source that answers with something other than a page fails with Try again, and says why', async () => {
     const before = errors.length;
+    try {
     await page.evaluate(() => { window.demoTables.source.malformed = true; });
     await srv.locator('[data-dt-page="next"]').click();
     await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
@@ -548,9 +549,52 @@ async function until(fn, ms = 3000) {
     const said = errors.slice(before);
     expect(said.some((e) => e.includes('the source must resolve to { rows: Row[], total: number }')), `errors: ${said.join(' | ')}`);
     expect(!said.some((e) => /Uncaught|unhandled/i.test(e)), `unhandled: ${said.join(' | ')}`);
-    await page.evaluate(() => { window.demoTables.source.malformed = false; });
+    } finally {
+      await page.evaluate(() => { window.demoTables.source.malformed = false; });
+    }
     await srv.locator('[data-dt-retry]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '76–100 of 49998', null, { timeout: 5000 });
+  });
+  await check('an error in the app\'s own code while a page is drawn isn\'t a failed load', async () => {
+    const before = errors.length;
+    try {
+      await page.evaluate(() => { window.demoTables.source.throwing = true; });
+      await srv.locator('[data-dt-page="next"]').click();
+      await until(() => errors.slice(before).some((e) => e.includes('A demo value that throws')), 5000);
+      await page.waitForTimeout(100);
+      expect(await srv.locator('[data-dt-retry]').count() === 0, 'the table offers Try again, as if the source had failed');
+      expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
+    } finally {
+      await page.evaluate(() => { window.demoTables.source.throwing = false; });
+    }
+    await srv.locator('[data-dt-page="next"]').click();
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '126–150 of 49998', null, { timeout: 5000 });
+  });
+  await check('the range never runs ahead of the rows on show (page size changes, a page past the end)', async () => {
+    const seen = await page.evaluate(async () => {
+      const t = window.demoTables.server;
+      const el = document.querySelector('#server [data-dt-range]');
+      const texts = [el.textContent];
+      const watch = new MutationObserver(() => texts.push(el.textContent));
+      watch.observe(el, { childList: true, characterData: true, subtree: true });
+      const settled = () => new Promise((done) => { const tick = () => (document.querySelector('#server .dt').hasAttribute('data-loading') ? setTimeout(tick, 30) : done()); setTimeout(tick, 30); });
+      t.setState({ pageSize: 100 });
+      await settled();
+      // A search with far fewer matches: page 6 is past its end, so the table goes to its last page and asks again
+      t.setState({ search: t.getRows()[0].name });
+      await settled();
+      await settled();
+      const found = el.textContent;
+      watch.disconnect();
+      t.setState({ search: '', page: 0, pageSize: 25 });
+      await settled();
+      return { texts: texts.map((x) => x.replace(/,/g, '')), found: found.replace(/,/g, '') };
+    });
+    // Only the range of the rows on show, at each moment: the old page, the bigger page, then the search's
+    const ok = new Set(['126–150 of 49998', '501–600 of 49998', seen.found]);
+    const bad = seen.texts.filter((x) => /\d/.test(x) && !ok.has(x));
+    expect(seen.texts.includes('501–600 of 49998') && /^1–\d+ of \d+$/.test(seen.found), `ranges: ${seen.texts.join(' | ')}`);
+    expect(!bad.length, `ranges that don't match the rows on show: ${bad.join(' | ')}`);
   });
 
   console.log('Custom cells');
@@ -864,7 +908,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws'));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 

@@ -14,6 +14,8 @@ export const server = {
   fail: false,
   /** Every answer is undefined, not a page, while this is on (for the tests: a source with a bug) */
   malformed: false,
+  /** The first row of each answer has a value that throws when drawn (for the tests: a bug in the app, not the source) */
+  throwing: false,
   /** Queries asked, and how many of them the table gave up on (aborted) because a newer one came along */
   asked: 0,
   aborted: 0,
@@ -64,7 +66,9 @@ async function source(q: TableQuery): Promise<TablePage> {
   const all = answer(q);
   server.onLog(`#${n} page ${q.page + 1}, ${q.pageSize} a page: ${all.length} match${q.search ? `, search "${q.search}"` : ''}`);
   // Copies, as they'd arrive over the network
-  return { rows: all.slice(q.page * q.pageSize, (q.page + 1) * q.pageSize).map((r) => ({ ...r })), total: all.length };
+  const rows = all.slice(q.page * q.pageSize, (q.page + 1) * q.pageSize).map((r) => ({ ...r }));
+  if (server.throwing && rows[0]) rows[0].doctor = { toString: () => { throw new Error('A demo value that throws when drawn (as asked)'); } } as unknown as string;
+  return { rows, total: all.length };
 }
 
 export default function serverReferrals(): TableConfig {

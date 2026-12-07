@@ -778,8 +778,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         : `<span data-dt-empty-text>${esc(L.noMatch(plural))}</span> <button type="button" data-dt-clear>${esc(L.clearFilters)}</button>`;
     }
     // In server mode the rows on show may still be the last page's while the next loads: give their range, not the next's
-    const from = (source ? loadedPage : page) * pageSize;
-    range.textContent = why === 'loading' ? L.loading : why === 'failed' ? '' : count && shown.length ? L.range(from + 1, from + shown.length, count) : L.noResults;
+    const from = source ? loadedFrom : page * pageSize;
+    const of = source ? loadedTotal : count;
+    range.textContent = why === 'loading' ? L.loading : why === 'failed' ? '' : of && shown.length ? L.range(from + 1, from + shown.length, of) : L.noResults;
     pageLabel.textContent = L.page(page + 1, pages);
     pageCount = pages;
     $<HTMLButtonElement>('[data-dt-page="prev"]').disabled = page === 0;
@@ -875,7 +876,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // old query never replaces a newer one. While it loads, the rows on show stay (dimmed), so nothing jumps
   let total = 0;
   let loadedKey: string | null = null;   // the query the rows on show answer
-  let loadedPage = 0;                    // and the page they are, so the range doesn't run ahead of them
+  let loadedFrom = 0;                    // where they start, and the total then, so the range doesn't run ahead of them
+  let loadedTotal = 0;
   let wantedKey = '';                    // the query asked for last
   let loader: AbortController | null = null;
   let failed = false;
@@ -915,6 +917,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       reindex();
       render();
     };
+    // Only the source's own failures (and wrong answers) count as a failed load: an error in the app's code that runs
+    // on the way (a cell renderer, an event) is its own, and shows in the console as usual
     answer.then((res) => {
       if (ask.signal.aborted || signal.aborted) return;
       // A wrong answer is a failure, with Try again, not a table stuck on Loading
@@ -922,7 +926,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
       if (!res || !Array.isArray(res.rows) || typeof n !== 'number' || !Number.isFinite(n)) {
         const got = res === null || typeof res !== 'object' ? String(res) : `{ ${Object.keys(res).join(', ')} }`;
-        throw new TypeError(`nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`);
+        fail(new TypeError(`nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`));
+        return;
       }
       settle();
       failed = false;
@@ -932,13 +937,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (page > pages - 1) { page = pages - 1; render(); return; }
       rows = res.rows;
       loadedKey = key;
-      loadedPage = page;
+      loadedFrom = page * pageSize;
+      loadedTotal = total;
       reindex();
       for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
       render();
       // Menus that show the page count or the rows on show
       if (current?.kind === 'pages' || current?.kind === 'export') draw();
-    }).catch(fail);
+    }, fail);
   }
 
   // Menus: one popover, anchored under whatever opened it
