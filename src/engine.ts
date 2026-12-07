@@ -294,8 +294,9 @@ export function rowKey(r: unknown): string | null {
 
 /** How many of these rows a table shows: those with a key (see rowKey). Nothing is copied */
 export function countRows(list: Row[]): number {
-  let n = 0;
-  for (let i = 0; i < list.length; i++) { let r: unknown; try { r = list[i]; } catch { continue; } if (rowKey(r) !== null) n++; }
+  let n = 0, len = 0;
+  try { len = Number(list.length) || 0; } catch { return 0; }   // not a list, or one whose length can't be read
+  for (let i = 0; i < len; i++) { let r: unknown; try { r = list[i]; } catch { continue; } if (rowKey(r) !== null) n++; }
   return n;
 }
 
@@ -418,19 +419,30 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // follows: a row that went, or whose id changed, is no longer selected
   let warnedLeftOut = false;
   let warnedTwice = false;
-  const reindex = () => {
+  let warnedNoId = false;
+  let warnedNotList = false;
+  // keys: a server page's keys, worked out when its answer was checked, so a row is never read differently here
+  const reindex = (keys?: string[]) => {
     keyFor = new Map();
     byKey = new Map();
     live = [];
     let left = 0;
+    let noId = 0;
     let twice: string | undefined;
     let n = 0;
-    try { n = rows.length; } catch { /* a list whose length can't be read shows nothing */ }
+    let list = true;
+    try { n = rows.length; list = typeof n === 'number' && n >= 0; } catch { list = false; }
+    if (!list) {
+      n = 0;
+      if (!warnedNotList) { warnedNotList = true; console.warn('nice-tables: rows must be an array (see README: Rows)'); }
+    }
     for (let i = 0; i < n; i++) {
       let r: Row | undefined;
       try { r = rows[i]; } catch { left++; continue; }
-      const k = rowKey(r);
-      if (k === null) { left++; continue; }
+      const k = keys ? keys[i] : rowKey(r);
+      if (k === null || k === undefined) { left++; continue; }
+      // A row with no id is kept, with the key "undefined", as in 0.2.0, but it says so
+      if (!keys) { try { if (r!.id === undefined) noId++; } catch { /* its key was read a moment ago */ } }
       if (twice === undefined && byKey.has(k)) twice = k;
       keyFor.set(r!, k);
       byKey.set(k, r!);
@@ -440,6 +452,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       warnedLeftOut = true;
       console.warn(`nice-tables: left out ${left} ${left === 1 ? 'row' : 'rows'} that ${left === 1 ? "isn't an object" : "aren't objects"} with an id that can be turned into text (see README: Rows)`);
     }
+    if (noId && !warnedNoId) { warnedNoId = true; console.warn(`nice-tables: rows need an id, and ${noId} ${noId === 1 ? 'row has' : 'rows have'} none (see README: Rows)`); }
     if (twice !== undefined && !source && !warnedTwice) { warnedTwice = true; console.warn(`nice-tables: rows share the id "${twice}"; ids must be unique (see README: Rows)`); }
     dataVersion++;
     checkDates();
@@ -1109,7 +1122,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // Never on no rows: the ones it was for have gone (taken away, or no longer on the page)
     if (!picked.length) return;
     // One row by its name; one with no name, or several, by the count
-    const who = (picked.length === 1 && nameOf(picked[0])) || many(picked.length);
+    const who = (picked.length === 1 && nameOf(picked[0])) || guard('the count label', () => `${many(picked.length)}`, String(picked.length), 'the number');
     if (a.apply) {
       busy = true;
       showBusy();
@@ -1138,28 +1151,35 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (source) ids.forEach((k) => gone.add(k));
       // In server mode the source has taken them away (in apply): asking again shows the page without them
       if (!source) {
-        // A new list without them, as in 0.2.0, read the way reindex reads it. Rows with no key (null, an id that
-        // can't be text) weren't the table's to take away, so they stay. An entry that can't be read at all (a
-        // throwing index getter) can't be copied, so it's left behind: it was never shown
+        // A new list without them, as in 0.2.0, read the way reindex reads it. A row goes if its key (or, for an
+        // object put in since the rows were indexed, its id as text now) is one taken away. Rows with no key at all (a
+        // null row, an id that can't be text) weren't the table's to take away, so they stay. Holes are skipped, as
+        // filter skips them, and an entry that can't be read at all (a throwing index getter) can't be copied, so it's
+        // left behind: it was never shown
         const removed = new Set(ids);
         const kept: Row[] = [];
         let n = 0;
-        try { n = rows.length; } catch { /* nothing to copy */ }
+        try { n = Number(rows.length) || 0; } catch { /* nothing to copy */ }
         for (let i = 0; i < n; i++) {
           let r: Row;
-          try { r = rows[i]; } catch { continue; }
-          const k = keyOf(r);
+          try { if (!(i in rows)) continue; r = rows[i]; } catch { continue; }
+          const k = keyOf(r) ?? rowKey(r);
           if (k === null || !removed.has(k)) kept.push(r);
         }
         rows = kept;
         reindex();
       }
     }
-    // A done hook that throws: a plain message instead, and the table carries on
-    const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'a plain message');
-    say(said ?? (L.actionDone ?? defaultLabels.actionDone!)(a.label, who));
-    if (source && (a.apply || a.removes)) load(true);
-    render();
+    // A done hook that throws: a plain message instead (the actionDone label, or if that throws too, 'Done'), and the
+    // table carries on whatever happens to the message
+    try {
+      const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'a plain message')
+        ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, 'Done', "'Done'");
+      say(said);
+    } finally {
+      if (source && (a.apply || a.removes)) load(true);
+      render();
+    }
   }
 
   // Server mode: the source gives one page and the total. Each new query aborts the one before, so a slow answer to an
@@ -1190,7 +1210,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   };
   // A source's answer: { rows, total } with every row an object with an id (a string, or a finite number). Gives the
   // rows and total, or what's wrong with it
-  function checkAnswer(res: unknown): { rows: Row[]; n: number } | string {
+  function checkAnswer(res: unknown): { rows: Row[]; keys: string[]; n: number } | string {
     const a = res as { rows?: unknown; total?: unknown } | null | undefined;
     const raw = a?.total;
     const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
@@ -1199,6 +1219,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       return `nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`;
     }
     const list = a.rows as unknown[];
+    const keys: string[] = [];
     for (let i = 0; i < list.length; i++) {
       const r = list[i] as { id?: unknown } | null;
       if (!r || typeof r !== 'object') return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i} is ${describe(r)}`;
@@ -1206,8 +1227,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (!(typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)))) {
         return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i}'s id is ${typeof id === 'bigint' ? `a bigint (${String(id)}n)` : describe(id)}`;
       }
+      keys.push(String(id));
     }
-    return { rows: list as Row[], n };
+    return { rows: list as Row[], keys, n };
   }
   function load(again = false) {
     const q = queryOf();
@@ -1240,7 +1262,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (ask.signal.aborted || signal.aborted) return;
       // A wrong answer is a failure, with Try again, not a table stuck on Loading. Checking it can't throw past here
       // (an answer with getters that throw, say): that's a wrong answer too
-      let checked: { rows: Row[]; n: number } | string;
+      let checked: { rows: Row[]; keys: string[]; n: number } | string;
       let cause: unknown;
       try { checked = checkAnswer(res); } catch (err) {
         cause = err;   // logged once, with the message below
@@ -1262,7 +1284,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         loadedKey = key;
         loadedFrom = page * pageSize;
         loadedTotal = total;
-        reindex();
+        reindex(checked.keys);
         for (const r of live) { const k = keyOf(r)!; if (selected.has(k)) { selected.set(k, r); unseen.delete(k); } }
         render();
         // Menus that show the page count or the rows on show
@@ -2210,7 +2232,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setRows(next: Row[]) {
       if (source) { load(true); render(); return; }
       rows = next;
-      warnedLeftOut = warnedTwice = false;
+      warnedLeftOut = warnedTwice = warnedNoId = warnedNotList = false;
       reindex();
       // Keep the selection of rows that are still there, as their new objects
       repoint();
