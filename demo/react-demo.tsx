@@ -51,11 +51,14 @@ function App({ tabs }: { tabs: TableTab[] }) {
   );
 }
 
-// For tests: a DataTable with rows given as a prop. Gives a function that takes it away
+// For tests: a DataTable with rows given as a prop. Gives a function that takes it away, with `rows(next)` to render
+// it again with other rows and `table` for its instance
 export function mountReactTable(el: HTMLElement, config: TableConfig, rows: Row[]) {
   const root = createRoot(el);
-  flushSync(() => root.render(<DataTable config={config} rows={rows} />));
-  return () => root.unmount();
+  const ref = { current: null as TableInstance | null };
+  const draw = (r: Row[]) => flushSync(() => root.render(<DataTable ref={ref} config={config} rows={r} />));
+  draw(rows);
+  return Object.assign(() => root.unmount(), { rows: draw, table: () => ref.current });
 }
 
 export function mountReact(el: HTMLElement, tabs: TableTab[]) {

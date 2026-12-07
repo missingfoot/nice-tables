@@ -24,6 +24,9 @@ Beyond the crashes above, these are the only results that differ from 0.2.0:
 - Rows that share an id (or have none) get a console warning, once each time rows are given. Nothing else about them changes.
 - A list with an item that can't be turned into text exports its other items (`urgent; ` where 0.2.0 wrote an empty field), and is found by them in the search.
 - A sort key, or an id in the tie-break, that mixes numbers and text that isn't a number (`'N/A'`): that text now comes after the numbers. 0.2.0 compared each pair as `<` does (`'a'` neither before nor after `9`), so the order could depend on the order the rows came in. Text that reads as a number still sorts as that number among numbers; keys that are all text sort as text, as before.
+- `getSelection` gives each selected row's id as the row has it, `null` and `undefined` included, as in 0.2.0. If an id can't be read when it's asked for, it gives the row's key (its id as text when the rows were indexed) instead of throwing.
+- An action that changes a selected row's id (or makes it unreadable) unselects that row, since it's now a different row to the table.
+- A `removes` action keeps rows the table had no key for (`null`, an id that can't be text) in the new list, and an entry of the list that can't be read at all is left behind rather than stopping the action.
 - A missing title (`null` or `undefined`) shows as an empty name, where 0.2.0 showed "undefined", in the cell, the labels and the initials. An action on one such row says the count ("1 referral archived").
 - A `type: 'date'` column with a `render` of its own keeps 0.2.0's search text for values that aren't dates, like `config.date`'s column without `type: 'date'`.
 

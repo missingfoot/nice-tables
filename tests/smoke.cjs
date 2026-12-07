@@ -1218,6 +1218,108 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error && got.out.unique && got.out.heading === 'C', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
   });
+  const archive = `{ actions: [{ id: 'archive', label: 'Archive', icon: 'check', removes: true, done: () => 'archived' }] }`;
+  await check('removing a row keeps rows the table has no key for (null stays in the list)', async () => {
+    const got = await small('Keep keyless', `() => [{ id: '', name: 'Blank' }, null, { id: 1, name: 'One' }]`, archive, `
+      el.querySelector('[data-dt-body] [data-dt-row=""]').click();
+      el.querySelector('[data-dt-menu] [data-dt-do="archive"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      const left = t.getRows();
+      return { n: left.length, hasNull: left.includes(null), hasOne: left.some((r) => r && r.id === 1), shown: ids() };
+    `);
+    expect(!got.error && got.out.n === 2 && got.out.hasNull && got.out.hasOne && got.out.shown === '1', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
+  });
+  await check('removing a row from a list with an entry that can\'t be read: the toast and the redraw, nothing uncaught', async () => {
+    const before = errors.length;
+    const got = await small('Unreadable entry', `() => { const list = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }, { id: 3, name: 'C' }]; Object.defineProperty(list, 2, { get() { throw new Error('entry'); } }); return list; }`, archive, `
+      el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+      el.querySelector('[data-dt-menu] [data-dt-do="archive"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      return { toast: el.querySelector('[data-dt-toast]').textContent, shown: ids() };
+    `);
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    expect(got.out.toast === 'A archived' && got.out.shown === '2', JSON.stringify(got.out));
+  });
+  await check('getSelection gives a null or undefined id as it is', async () => {
+    const got = await small('Null ids', `() => [{ id: null, name: 'N' }, { name: 'U' }]`, '{}', `
+      el.querySelector('[data-dt-select-all]').click();
+      return t.getSelection().map((x) => (x === null ? 'null' : x === undefined ? 'undefined' : typeof x + ':' + x)).sort().join();
+    `);
+    expect(!got.error && got.out === 'null,undefined', `${got.out} ${got.error ?? ''}`);
+  });
+  await check('server mode: a row whose id goes bad in an action isn\'t drawn with an empty key, and select-all can\'t pick it', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const was = [console.error, console.warn];
+      console.error = () => {}; console.warn = () => {};
+      let t;
+      try {
+        const page1 = [{ id: 1, name: 'A' }, { id: 2, name: 'B' }];
+        let asked = 0;
+        t = window.demoTables.mountTable(el, { name: 'Server keys', noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0,
+          source: () => (asked++ === 0 ? Promise.resolve({ rows: page1, total: 2 }) : new Promise(() => {})),
+          columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], card: {},
+          actions: [{ id: 'spoil', label: 'Spoil', icon: 'check', apply: (rs) => { rs.forEach((r) => Object.defineProperty(r, 'id', { get() { throw new Error('id'); } })); }, done: () => 'spoilt' }] });
+        await new Promise((d) => setTimeout(d, 50));
+        el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+        el.querySelector('[data-dt-menu] [data-dt-do="spoil"]').click();
+        await new Promise((d) => setTimeout(d, 50));
+        const boxes = [...el.querySelectorAll('[data-dt-body] [data-dt-select]')].map((b) => b.dataset.dtSelect);
+        el.querySelector('[data-dt-select-all]')?.click();
+        return { boxes: boxes.join(), sel: JSON.stringify(t.getSelection()) };
+      } catch (e) { return { error: String(e && e.stack || e) }; } finally {
+        [console.error, console.warn] = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    expect(got.boxes === '2' && got.sel === '[2]', JSON.stringify(got));
+  });
+  await check('React: giving back the table\'s own list after a removes action doesn\'t load it again (no second warning)', async () => {
+    const got = await page.evaluate(async () => {
+      const warns = [];
+      const was = console.warn;
+      console.warn = (...a) => warns.push(String(a[0]));
+      const el = document.createElement('div');
+      document.body.append(el);
+      let m;
+      try {
+        const config = { name: 'React removes', noun: ['row', 'rows'], title: 'name', columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], card: {},
+          actions: [{ id: 'archive', label: 'Archive', icon: 'check', removes: true, done: () => 'archived' }] };
+        m = window.demoTables.mountReactTable(el, config, [{ id: 1, name: 'A' }, { id: 1, name: 'A2' }, { id: 2, name: 'B' }]);
+        await new Promise((d) => setTimeout(d, 50));
+        el.querySelector('[data-dt-body] [data-dt-row="2"]').click();
+        el.querySelector('[data-dt-menu] [data-dt-do="archive"]').click();
+        await new Promise((d) => setTimeout(d, 50));
+        // The app reads the list back and gives it as the rows prop
+        m.rows(m.table().getRows());
+        await new Promise((d) => setTimeout(d, 50));
+        return warns.filter((w) => w.includes('rows share the id "1"')).length;
+      } finally {
+        console.warn = was;
+        try { m?.(); } finally { el.remove(); }
+      }
+    });
+    expect(got === 1, `duplicate-id warnings: ${got}`);
+  });
+  await check('a lazy tab counts the rows its table shows', async () => {
+    const got = await page.evaluate(async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const was = console.warn;
+      console.warn = () => {};
+      let tabs;
+      try {
+        const config = { noun: ['row', 'rows'], title: 'name', columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {} };
+        tabs = window.demoTables.mountTableTabs(el, { tabs: [{ name: 'Lazy', load: () => ({ ...config, rows: [{ id: 1, name: 'A' }, null] }) }] });
+        await new Promise((d) => setTimeout(d, 50));
+        return el.querySelector('.dt-ftab-count').textContent;
+      } finally { console.warn = was; try { tabs?.(); } finally { el.remove(); } }
+    });
+    expect(got === '1', `count ${got}`);
+  });
   await check('a dots filter with the option "constructor" gets the grey dot', async () => {
     const got = await small('Dots', `() => [{ id: 1, name: 'A', s: 'constructor' }, { id: 2, name: 'B', s: 'High' }]`,
       `{ columns: [{ key: 'name', label: 'Name' }, { key: 's', label: 'S', type: 'badge' }], filters: [{ key: 's', label: 'S', options: ['constructor', 'High'], dots: true }], tone: { High: 'red' } }`, `

@@ -357,10 +357,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const unreadable = Symbol('unreadable');
   // A row's key, for data attributes and lookups: its id as text, so 7 and "7" are the same row. Worked out once per
   // row each time the rows are indexed (see reindex) and used from then on, so an id that changes or goes bad in place
-  // can't give a row a key that clashes with another's. A row not indexed (a stand-in for a selected row in server
-  // mode) has its key worked out now
+  // can't give a row a key that clashes with another's. A row that wasn't indexed has none (null): it isn't drawn,
+  // picked or taken away
   let keyFor = new Map<Row, string>();
-  const keyOf = (r: Row) => keyFor.get(r) ?? rowKey(r) ?? '';
+  const keyOf = (r: Row): string | null => keyFor.get(r) ?? null;
+  // Whether a row has been taken away (server mode) or is selected, by its key; a row with no key is neither
+  const isGone = (r: Row) => { const k = keyOf(r); return k !== null && gone.has(k); };
+  const isPicked = (r: Row) => { const k = keyOf(r); return k !== null && selected.has(k); };
   // The rows the table shows, searches, filters, sorts and exports: the app's rows (which the table never copies),
   // less those that aren't objects or whose id can't be turned into text
   let live: Row[] = [];
@@ -421,7 +424,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     live = [];
     let left = 0;
     let twice: string | undefined;
-    for (let i = 0; i < rows.length; i++) {
+    let n = 0;
+    try { n = rows.length; } catch { /* a list whose length can't be read shows nothing */ }
+    for (let i = 0; i < n; i++) {
       let r: Row | undefined;
       try { r = rows[i]; } catch { left++; continue; }
       const k = rowKey(r);
@@ -588,8 +593,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A selected row as it is now: the table's current object for it, else the one kept when it was picked
   const selRow = (k: string) => byKey.get(k) ?? selected.get(k)!;
   const selectedRows = () => [...selected.keys()].filter((k) => !unseen.has(k)).map(selRow);
-  // Each selected row's id as the app gave it (or its key, if the id can't be read now)
-  const selectedIds = () => [...selected].map(([k, r]) => { const v = read(r, 'id'); return v === undefined ? k : v as Id; });
+  // Each selected row's id as the app gave it, even null or undefined (or its key, if the id can't be read now)
+  const selectedIds = () => [...selected].map(([k, r]) => { const v = read(r, 'id', unreadable); return v === unreadable ? k : v as Id; });
   const unselect = (k: string) => { selected.delete(k); unseen.delete(k); };
   const clearSel = () => { selected.clear(); unseen.clear(); };
   // Server mode: rows an action took away, until the next page comes (the page on show still has them meanwhile)
@@ -597,7 +602,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A row the table has now, and that no action has taken away
   const has = (k: string) => byKey.has(k) && !gone.has(k);
   // Server mode: the page's rows, less any an action has taken away
-  const pageRows = () => live.filter((r) => !gone.has(keyOf(r)));
+  const pageRows = () => live.filter((r) => !isGone(r));
   // A row on the page on show (and not taken away): what a row's menu needs
   const onShow = (k: string) => has(k) && shownIds.includes(k);
   // Selects a row the table has; never stores nothing (an id with no row is left alone)
@@ -645,10 +650,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const blank = '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>';
     const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, av.fallback === 'none' ? 'a blank avatar' : 'initials');
     if (!url) return guard('the avatar initials hook', () => initialsHtml(r), blank, 'a blank avatar');
-    return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r))}" />` : initialsHtml(r);
+    return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r) ?? '')}" />` : initialsHtml(r);
   };
-  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''}${gone.has(keyOf(r)) ? ' disabled' : ''} />`;
-  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}"${gone.has(keyOf(r)) ? ' disabled' : ''}>${icon.more}</button>`;
+  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r) ?? '')}" aria-label="${esc(L.select(nameOf(r)))}"${isPicked(r) ? ' checked' : ''}${isGone(r) ? ' disabled' : ''} />`;
+  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r) ?? '')}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}"${isGone(r) ? ' disabled' : ''}>${icon.more}</button>`;
 
   // Drawing cells. A renderer (a column's `render`, or its type's built-in one) returns HTML or a DOM node. Nodes go in
   // once the HTML is set, in place of a placeholder; and whatever a renderer asked to tidy up runs before its cells
@@ -700,7 +705,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A card: the checkbox, avatar, name and corner, the second line and the badges, and the ⋯ button; or the app's own body
   const card = (r: Row) => {
     const cx = ctxFor(colOf(title), 'card');
-    const sel = selected.has(keyOf(r)) ? ' is-selected' : '';
+    const sel = isPicked(r) ? ' is-selected' : '';
     const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
     if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
     const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
@@ -987,8 +992,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const pages = Math.max(1, Math.ceil(count / pageSize));
     // A source's page is checked against its total once it answers (see load)
     if (all) page = Math.min(page, pages - 1);
-    const shown = all ? all.slice(page * pageSize, page * pageSize + pageSize) : failed ? [] : rows;
-    shownIds = shown.map(keyOf);
+    // Only indexed rows are drawn (each with its key): in server mode a row whose id went bad since isn't
+    const shown = all ? all.slice(page * pageSize, page * pageSize + pageSize) : failed ? [] : live;
+    shownIds = shown.map((r) => keyOf(r)!);
     const cols = visible();
 
     root.dataset.density = state.density;
@@ -996,8 +1002,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
     // Header: a select-all box with the title column, then sortable labels, then the actions column
     // Rows an action took away (still on show until the page comes again) can't be picked
-    const pickable = shown.filter((r) => !gone.has(keyOf(r)));
-    const onPage = pickable.filter((r) => selected.has(keyOf(r))).length;
+    const pickable = shown.filter((r) => !isGone(r));
+    const onPage = pickable.filter(isPicked).length;
     // Each label sorts (shift-click adds it as another sort level), ▾ opens the column's menu, and the right edge drags to resize
     const headHtml = `<tr>${cols.map((c) => {
       const at = state.sort.findIndex((x) => x.key === c.key);
@@ -1020,7 +1026,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     shownLayout = layoutNow();
     tidy();
     nodes = [];
-    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${cellAttr(c)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
+    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${isPicked(r) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${cellAttr(c)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
     placeNodes(body);
     nodes = [];
     list.innerHTML = shownLayout === 'rows' ? '' : shown.map(card).join('');
@@ -1132,8 +1138,20 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       if (source) ids.forEach((k) => gone.add(k));
       // In server mode the source has taken them away (in apply): asking again shows the page without them
       if (!source) {
-        const gone = new Set(ids);
-        rows = rows.filter((r) => !gone.has(keyOf(r)));
+        // A new list without them, as in 0.2.0, read the way reindex reads it. Rows with no key (null, an id that
+        // can't be text) weren't the table's to take away, so they stay. An entry that can't be read at all (a
+        // throwing index getter) can't be copied, so it's left behind: it was never shown
+        const removed = new Set(ids);
+        const kept: Row[] = [];
+        let n = 0;
+        try { n = rows.length; } catch { /* nothing to copy */ }
+        for (let i = 0; i < n; i++) {
+          let r: Row;
+          try { r = rows[i]; } catch { continue; }
+          const k = keyOf(r);
+          if (k === null || !removed.has(k)) kept.push(r);
+        }
+        rows = kept;
         reindex();
       }
     }
@@ -1245,7 +1263,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         loadedFrom = page * pageSize;
         loadedTotal = total;
         reindex();
-        for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
+        for (const r of live) { const k = keyOf(r)!; if (selected.has(k)) { selected.set(k, r); unseen.delete(k); } }
         render();
         // Menus that show the page count or the rows on show
         if (current?.kind === 'pages' || current?.kind === 'export') draw();
@@ -1591,7 +1609,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       return;
     }
     // The selected rows: all of them (whatever the filters show), in the table's order
-    const out = which === 'selected' ? (source ? selectedRows() : sortedEntries().filter((e) => selected.has(keyOf(e.row))).map((e) => e.row))
+    const out = which === 'selected' ? (source ? selectedRows() : sortedEntries().filter((e) => isPicked(e.row)).map((e) => e.row))
       : which === 'page' ? pageRows()
       : which === 'view' ? results().slice() : live.slice();
     const csv = toCsv(out);
@@ -1983,7 +2001,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // A click anywhere else on a row or card, for the app to open it
     } else if (config.onRowClick && !hit('a, button, input, select, textarea, label, [data-dt-resize]') && (el = hit('[data-dt-body] tr, [data-dt-list] li'))) {
       const r = byKey.get(el.querySelector<HTMLElement>('[data-dt-select]')?.dataset.dtSelect ?? '');
-      if (r && !gone.has(keyOf(r))) config.onRowClick(r, e as MouseEvent);
+      if (r && !isGone(r)) config.onRowClick(r, e as MouseEvent);
     }
   }, { signal });
   root.toggleAttribute('data-row-click', !!config.onRowClick);
