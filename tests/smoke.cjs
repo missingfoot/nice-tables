@@ -301,14 +301,20 @@ async function until(fn, ms = 3000) {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
       const rs = t.getRows();
-      const id = rs[5].id;
-      t.setSelection([id]);
-      rs[5] = { ...rs[5], name: 'Renamed Patient' };   // replaced, not changed in place
-      t.refresh();
-      return { name: t.getSelectedRows()[0]?.name, same: t.getSelectedRows()[0] === rs[5] };
+      const was = rs[5];
+      try {
+        t.setSelection([was.id]);
+        rs[5] = { ...was, name: 'Renamed Patient' };   // replaced, not changed in place
+        t.refresh();
+        return { name: t.getSelectedRows()[0]?.name, same: t.getSelectedRows()[0] === rs[5] };
+      } finally {
+        // Put the row back, for the tests after this one
+        rs[5] = was;
+        t.refresh();
+        t.clearSelection();
+      }
     });
     expect(got.name === 'Renamed Patient' && got.same, `selected row: ${JSON.stringify(got)}`);
-    await button('clear').click();
   });
   await check('export of the selected rows has all of them, in the table\'s order, even ones the filters hide', async () => {
     await button('reset').click();
@@ -335,26 +341,30 @@ async function until(fn, ms = 3000) {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
       const keep = t.getRows();
-      const names = () => [...document.querySelectorAll('#control [data-dt-body] .dt-name > span:last-child')].map((s) => s.textContent);
-      const all = () => { const out = []; for (let p = 0; p < 3; p++) { t.setState({ page: p }); out.push(...names()); } return out; };
+      // By id (names repeat), from each row's … button
+      const ids = () => [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow);
+      const all = () => { const out = []; for (let p = 0; p < 3; p++) { t.setState({ page: p }); out.push(...ids()); } return out; };
+      const same = (a, b) => [...a].sort().join() === [...b].map(String).sort().join();
       // Doctor becomes a number for most rows, nothing for a few; two rows lose their received date
       const rows = keep.map((r, i) => ({ ...r, doctor: [3, 10, 20].includes(i) ? (i === 3 ? '' : i === 10 ? null : undefined) : i - 30, received: i === 5 || i === 40 ? null : r.received }));
-      t.setRows(rows);
-      const gone = [rows[3].name, rows[10].name, rows[20].name];
-      const out = {};
-      for (const dir of [1, -1]) {
-        t.setState({ sort: [{ key: 'doctor', dir }] });
-        out[`doctor ${dir}`] = all().slice(-3).sort().join() === [...gone].sort().join();
-        t.setState({ sort: [{ key: 'received', dir }] });
-        out[`received ${dir}`] = all().slice(-2).sort().join() === [rows[5].name, rows[40].name].sort().join();
+      try {
+        t.setRows(rows);
+        const out = {};
+        for (const dir of [1, -1]) {
+          t.setState({ sort: [{ key: 'doctor', dir }] });
+          out[`doctor ${dir}`] = same(all().slice(-3), [rows[3].id, rows[10].id, rows[20].id]);
+          t.setState({ sort: [{ key: 'received', dir }] });
+          out[`received ${dir}`] = same(all().slice(-2), [rows[5].id, rows[40].id]);
+        }
+        // Ties broken by the date: no date goes last in its group
+        t.setState({ sort: [{ key: 'urgency', dir: 1 }] });
+        const group = all().filter((id) => rows.find((r) => String(r.id) === id).urgency === rows[5].urgency);
+        const blank = [rows[5], rows[40]].filter((r) => r.urgency === rows[5].urgency).map((r) => String(r.id));
+        out['date tie-break'] = same(group.slice(-blank.length), blank);
+        return out;
+      } finally {
+        t.setRows(keep);
       }
-      // Ties broken by the date: no date goes last in its group
-      t.setState({ sort: [{ key: 'urgency', dir: 1 }] });
-      const order = all();
-      const group = order.filter((n) => rows.find((r) => r.name === n).urgency === rows[5].urgency);
-      out['date tie-break'] = group[group.length - 1] === rows[5].name || group[group.length - 2] === rows[5].name;
-      t.setRows(keep);
-      return out;
     });
     const wrong = Object.entries(got).filter(([, ok]) => !ok).map(([k]) => k);
     expect(!wrong.length, `missing values not last for: ${wrong.join(', ')}`);
@@ -566,12 +576,15 @@ async function until(fn, ms = 3000) {
       })();
       // The action takes longer than the load, so the load ends while it runs
       window.demoTables.source.bookTime = 1200;
-      t.querySelector('[data-dt-bulk-do="book"]').click();
-      await new Promise((r) => setTimeout(r, 20));
-      window.demoTables.server.setState({ page: 1 });   // a load while the action runs
-      await new Promise((r) => setTimeout(r, 2200));
-      watching = false;
-      window.demoTables.source.bookTime = 300;
+      try {
+        t.querySelector('[data-dt-bulk-do="book"]').click();
+        await new Promise((r) => setTimeout(r, 20));
+        window.demoTables.server.setState({ page: 1 });   // a load while the action runs
+        await new Promise((r) => setTimeout(r, 2200));
+      } finally {
+        watching = false;
+        window.demoTables.source.bookTime = 300;
+      }
       return [...new Set(out)];
     });
     await page.evaluate(() => { window.demoTables.server.clearSelection(); window.demoTables.server.setState({ page: 0 }); });
@@ -613,12 +626,15 @@ async function until(fn, ms = 3000) {
     expect(count === 2 && last.rows.length === 2 && last.rows.includes(away), `after page 2 arrived: ${count} events, last ${JSON.stringify(last)}`);
   });
   await check('when the source fails: a message and Try again', async () => {
-    await page.locator('[data-server-fail]').check();
-    await srv.locator('[data-dt-page="next"]').click();
-    await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
-    expect(await rows(srv).count() === 0, 'rows still shown after a failure');
-    expect((await srv.locator('[data-dt-empty]').textContent()).includes("Couldn't load the referrals."), 'no failure message');
-    await page.locator('[data-server-fail]').uncheck();
+    try {
+      await page.locator('[data-server-fail]').check();
+      await srv.locator('[data-dt-page="next"]').click();
+      await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+      expect(await rows(srv).count() === 0, 'rows still shown after a failure');
+      expect((await srv.locator('[data-dt-empty]').textContent()).includes("Couldn't load the referrals."), 'no failure message');
+    } finally {
+      await page.locator('[data-server-fail]').uncheck();
+    }
     await srv.locator('[data-dt-retry]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '26–50 of 49998', null, { timeout: 5000 });
     expect(await rows(srv).count() === 25, 'rows did not come back');
@@ -633,13 +649,13 @@ async function until(fn, ms = 3000) {
   await check('a source that answers with something other than a page fails with Try again, and says why', async () => {
     const before = errors.length;
     try {
-    await page.evaluate(() => { window.demoTables.source.malformed = true; });
-    await srv.locator('[data-dt-page="next"]').click();
-    await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
-    expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
-    const said = errors.slice(before);
-    expect(said.some((e) => e.includes('the source must resolve to { rows: Row[], total: number }')), `errors: ${said.join(' | ')}`);
-    expect(!said.some((e) => /Uncaught|unhandled/i.test(e)), `unhandled: ${said.join(' | ')}`);
+      await page.evaluate(() => { window.demoTables.source.malformed = true; });
+      await srv.locator('[data-dt-page="next"]').click();
+      await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+      expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
+      const said = errors.slice(before);
+      expect(said.some((e) => e.includes('the source must resolve to { rows: Row[], total: number }')), `errors: ${said.join(' | ')}`);
+      expect(!said.some((e) => /Uncaught|unhandled/i.test(e)), `unhandled: ${said.join(' | ')}`);
     } finally {
       await page.evaluate(() => { window.demoTables.source.malformed = false; });
     }
