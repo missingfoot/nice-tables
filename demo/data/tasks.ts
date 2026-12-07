@@ -12,7 +12,7 @@ export default function tasks(): TableConfig {
     const status = r.pick(['To do', 'To do', 'Doing', 'In review', 'Done']);
     const p = r.next();
     return {
-      id: i + 1,
+      id: `T-${101 + i}`,   // ids can be strings
       task: `${r.pick(verbs)} ${r.pick(things)}`,
       project: r.pick(projects),
       status,

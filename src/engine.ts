@@ -4,10 +4,13 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
+import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
 export type Value = string | number;
-export type Row = { id: number } & Record<string, Value>;
+/** A row's id: unique among the rows, as a number or a string ("7" and 7 count as the same id) */
+export type Id = string | number;
+export type Row = { id: Id } & Record<string, Value>;
 
 export type Column = {
   key: string;
@@ -73,6 +76,14 @@ export type TableConfig = {
   actions: Action[];
   /** Export hands the CSV here instead of downloading it as a file */
   onExport?: (csv: string, rows: Row[]) => void;
+  /** Rows on a page (default 25) */
+  pageSize?: number;
+  /** Page sizes to choose from in the pages menu, like [25, 50, 100]. Left out, there's no choice */
+  pageSizes?: number[];
+  /** The locale for dates and numbers (default "en-GB") */
+  locale?: string;
+  /** Any of the table's words, to reword or translate them (see Labels); the rest stay in English */
+  labels?: Partial<Labels>;
 };
 
 type Dates = { preset: string; from: string; to: string };
@@ -93,11 +104,7 @@ type State = {
 };
 
 const day = 86400000;
-const pageSize = 25;
 const esc = (s: Value) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-// One formatter, made once: building a new one for every cell is slow
-const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-const fmt = (t: number) => dayMonth.format(t);
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 const parse = (s: string) => (s ? Date.parse(`${s}T00:00:00Z`) : NaN);
 const copy = <T,>(s: T): T => JSON.parse(JSON.stringify(s));
@@ -127,7 +134,6 @@ export const icon = {
   hide: svg('<path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0 1 12 6c5 0 8.5 4.5 9.5 6a17 17 0 0 1-3.2 3.6M6.4 7.6A16.6 16.6 0 0 0 2.5 12c1 1.5 4.5 6 9.5 6a9.5 9.5 0 0 0 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/>'),
   width: svg('<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>'),
 };
-const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="Clear search">${icon.x}</button>`;
 
 /** Fills in a table's markup and wires it up. Returns a function that stops it listening to the page, for when it's replaced */
 export function fillTable(root: HTMLElement, config: TableConfig): () => void {
@@ -137,15 +143,27 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   const dateKey = config.date?.key ?? '';
   const today = config.date?.today ?? 0;
   let rows = config.rows;
+  const L: Labels = { ...defaultLabels, ...config.labels };
+  const plural = noun[1];
+  let pageSize = Math.max(1, config.pageSize ?? 25);
+  // One formatter, made once: building a new one for every cell is slow
+  const dayMonth = new Intl.DateTimeFormat(config.locale ?? 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const fmt = (t: number) => dayMonth.format(t);
+  const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="${esc(L.clearSearch)}">${icon.x}</button>`;
+  // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
+  const keyOf = (r: Row) => String(r.id);
+  let byKey = new Map<string, Row>();
+  const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); };
+  reindex();
 
   // Date presets, as [start, end] days, both included
   const startOfMonth = (t: number, back = 0) => { const d = new Date(t); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - back, 1); };
   const presets: { id: string; label: string; range: () => [number, number] }[] = [
-    { id: 'today', label: 'Today', range: () => [today, today] },
-    { id: '7d', label: 'Last 7 days', range: () => [today - 6 * day, today] },
-    { id: '30d', label: 'Last 30 days', range: () => [today - 29 * day, today] },
-    { id: 'month', label: 'This month', range: () => [startOfMonth(today), today] },
-    { id: 'lastmonth', label: 'Last month', range: () => [startOfMonth(today, 1), startOfMonth(today) - day] },
+    { id: 'today', label: L.today, range: () => [today, today] },
+    { id: '7d', label: L.last7Days, range: () => [today - 6 * day, today] },
+    { id: '30d', label: L.last30Days, range: () => [today - 29 * day, today] },
+    { id: 'month', label: L.thisMonth, range: () => [startOfMonth(today), today] },
+    { id: 'lastmonth', label: L.lastMonth, range: () => [startOfMonth(today, 1), startOfMonth(today) - day] },
   ];
 
   const fresh = (): State => ({
@@ -181,21 +199,35 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   const toast = $('[data-dt-toast]');
   const menu = $('[data-dt-menu]');
   const scroll = $('[data-dt-scroll]');
-  $('[data-dt-empty-text]').textContent = `No ${noun[1]} match.`;
-  $('[data-dt-search-label]').textContent = `Search ${noun[1]}`;
+  $('[data-dt-empty-text]').textContent = L.noMatch(plural);
+  $('[data-dt-search-label]').textContent = L.searchLabel(plural);
+  // The skeleton's own words, for markup made before the labels were known (behind a tab, or on the server)
+  if (config.labels) {
+    const word = (sel: string, text: string, attr?: string) => root.querySelectorAll<HTMLElement>(sel).forEach((e) => (attr ? e.setAttribute(attr, text) : (e.textContent = text)));
+    word('[data-dt-search]', L.search, 'placeholder');
+    word('.dt-bar [data-dt-search-x]', L.clearSearch, 'aria-label');
+    for (const [kind, text] of [['filters', L.filters], ['view', L.view], ['export', L.export]]) {
+      word(`[data-dt-open="${kind}"]`, text, 'aria-label');
+      word(`[data-dt-open="${kind}"] .dt-btn-label`, text);
+    }
+    word('[data-dt-empty] [data-dt-clear]', L.clearFilters);
+    word('[data-dt-page="prev"]', L.previousPage, 'aria-label');
+    word('[data-dt-page="next"]', L.nextPage, 'aria-label');
+    word('[data-dt-menu]', L.menu, 'aria-label');
+  }
   root.dataset.avatar = config.avatar;
 
   let state = fresh();
   let page = 0;
   let pageCount = 1;
-  let shownIds: number[] = [];
-  const selected = new Set<number>();
-  const views = [{ name: 'All', state: fresh() }, ...config.views.map((v) => ({ name: v.name, state: preset(v) }))];
+  let shownIds: string[] = [];
+  const selected = new Set<string>();   // the selected rows' keys
+  const views = [{ name: L.all, state: fresh() }, ...config.views.map((v) => ({ name: v.name, state: preset(v) }))];
   let activeView = 0;
   let naming: false | 'new' | number = false;   // naming a new view, or renaming the view at this index
 
-  const many = (n: number) => `${n} ${n === 1 ? noun[0] : noun[1]}`;
-  const byId = (id: number) => rows.find((r) => r.id === id)!;
+  const many = (n: number) => L.count(n, noun);
+  const byId = (key: string) => byKey.get(key)!;
   const nameOf = (r: Row) => String(r[title]);
 
   // Shown columns, frozen ones first
@@ -218,8 +250,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const t = avatarTones[[...key].reduce((n, ch) => n + ch.charCodeAt(0), 0) % avatarTones.length];
     return `<span class="dt-avatar" data-tone="${t}"${initials.length > 2 ? ' data-long' : ''} aria-hidden="true">${esc(initials)}</span>`;
   };
-  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${r.id}" aria-label="Select ${esc(nameOf(r))}"${selected.has(r.id) ? ' checked' : ''} />`;
-  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${r.id}" aria-haspopup="true" aria-expanded="false" aria-label="Actions for ${esc(nameOf(r))}">${icon.more}</button>`;
+  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''} />`;
+  const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}">${icon.more}</button>`;
   const show = (c: Column, v: Value) => {
     if (c.empty !== undefined && v === c.empty) return '<span class="dt-dim">–</span>';
     if (c.type === 'date') return fmt(v as number);
@@ -241,7 +273,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     if (d.preset !== 'custom') return presets.find((p) => p.id === d.preset)?.label ?? '';
     const a = parse(d.from), b = parse(d.to);
     if (!isNaN(a) && !isNaN(b)) return `${fmt(a)} – ${fmt(b)}`;
-    return !isNaN(a) ? `From ${fmt(a)}` : `Until ${fmt(b)}`;
+    return !isNaN(a) ? L.fromDate(fmt(a)) : L.untilDate(fmt(b));
   }
   // Filters, by column. Columns with a list of values (Filter) can be "is" or "is not" any of them; any column can be
   // "contains" or "doesn't contain" some text
@@ -255,8 +287,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     return keys.sort((a, b) => at(a) - at(b));
   };
   const condText = (c: Cond) =>
-    c.op === 'is' ? c.values.join(', ') : c.op === 'not' ? `not ${c.values.join(', ')}` : `${c.op === 'has' ? 'contains' : "doesn't contain"} “${c.text.trim()}”`;
-  const opNames: Record<Op, string> = { is: 'is', not: 'is not', has: 'contains', lacks: "doesn't contain" };
+    c.op === 'is' ? c.values.join(', ') : c.op === 'not' ? L.notValues(c.values.join(', ')) : (c.op === 'has' ? L.containsText : L.lacksText)(c.text.trim());
+  const opNames: Record<Op, string> = { is: L.is, not: L.isNot, has: L.contains, lacks: L.doesNotContain };
   const anyFilter = () => !!dateRange(state.dates) || activeKeys().length > 0;
   // What "contains" looks in: the value as stored and as shown, like 800 and £800
   const textOf = (r: Row, key: string) => { const c = colOf(key); const v = r[key]; return `${v} ${c?.format ? c.format(v) : ''}`.toLowerCase(); };
@@ -284,7 +316,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
         const x = val(a), y = val(b);
         if (x !== y) return (x < y ? -1 : 1) * dir;
       }
-      return dateKey ? (b[dateKey] as number) - (a[dateKey] as number) : a.id - b.id;
+      return dateKey ? (b[dateKey] as number) - (a[dateKey] as number) : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
   }
 
@@ -313,11 +345,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   let lastHead = '';
   // What's been changed about the columns and sort since the view was opened, for the reset button in the header's corner
   const parts = [
-    { id: 'sort', label: 'Reset sort' },
-    { id: 'order', label: 'Reset column order' },
-    { id: 'widths', label: 'Reset column widths' },
-    { id: 'hidden', label: 'Show hidden columns' },
-    { id: 'frozen', label: 'Reset frozen columns' },
+    { id: 'sort', label: L.resetSort },
+    { id: 'order', label: L.resetOrder },
+    { id: 'widths', label: L.resetWidths },
+    { id: 'hidden', label: L.showHidden },
+    { id: 'frozen', label: L.resetFrozen },
   ] as const;
   const changedParts = () => parts.filter((p) => JSON.stringify(state[p.id]) !== JSON.stringify(views[activeView].state[p.id]));
   // A column dragged to a width keeps it, and long values in it end in "…"
@@ -331,22 +363,22 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const pages = Math.max(1, Math.ceil(all.length / pageSize));
     page = Math.min(page, pages - 1);
     const shown = all.slice(page * pageSize, page * pageSize + pageSize);
-    shownIds = shown.map((r) => r.id);
+    shownIds = shown.map(keyOf);
     const cols = visible();
 
     root.dataset.density = state.density;
     root.dataset.layout = state.layout;
 
     // Header: a select-all box with the title column, then sortable labels, then the actions column
-    const onPage = shown.filter((r) => selected.has(r.id)).length;
+    const onPage = shown.filter((r) => selected.has(keyOf(r))).length;
     // Each label sorts (shift-click adds it as another sort level), ▾ opens the column's menu, and the right edge drags to resize
     const headHtml = `<tr>${cols.map((c) => {
       const at = state.sort.findIndex((x) => x.key === c.key);
       const lvl = state.sort[at];
-      const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="Select all on this page"${onPage && onPage === shown.length ? ' checked' : ''} />` : '';
+      const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="${esc(L.selectAllOnPage)}"${onPage && onPage === shown.length ? ' checked' : ''} />` : '';
       const arrow = lvl ? `${lvl.dir === 1 ? icon.up : icon.down}${state.sort.length > 1 ? `<span class="dt-sort-n">${at + 1}</span>` : ''}` : '';
-      return `<th scope="col"${widthAttr(c.key)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${c.label} column options">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
-    }).join('')}<th class="dt-actions">${changedParts().length ? `<button type="button" class="dt-more dt-reset" data-dt-reset-menu aria-haspopup="true" aria-expanded="false" aria-label="Reset sort and columns">${icon.undo}</button>` : '<span class="dt-visually-hidden">Actions</span>'}</th></tr>`;
+      return `<th scope="col"${widthAttr(c.key)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
+    }).join('')}<th class="dt-actions">${changedParts().length ? `<button type="button" class="dt-more dt-reset" data-dt-reset-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.resetSortAndColumns)}">${icon.undo}</button>` : `<span class="dt-visually-hidden">${esc(L.actions)}</span>`}</th></tr>`;
     // The header only changes with sorting, columns or selection, not as you type: leave it alone when it's the same
     if (headHtml !== lastHead) { head.innerHTML = headHtml; lastHead = headHtml; }
     const selAll = head.querySelector<HTMLInputElement>('[data-dt-select-all]');
@@ -354,9 +386,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
 
     // Only the layout on show is drawn: rows or cards, not both
     shownLayout = layoutNow();
-    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${selected.has(r.id) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${widthAttr(c.key)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
+    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${widthAttr(c.key)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
     list.innerHTML = shownLayout === 'rows' ? '' : shown.map((r) => `
-      <li${selected.has(r.id) ? ' class="is-selected"' : ''}>
+      <li${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>
         ${box(r)}
         ${avatar(r)}
         <div class="dt-list-top"><span class="dt-list-name">${esc(nameOf(r))}</span><span class="dt-list-date">${esc(config.card.corner ? config.card.corner(r) : fmt(r[dateKey] as number))}</span></div>
@@ -365,8 +397,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
         <div class="dt-list-badges">${config.card.badges(r).map(badge).join('')}</div>
       </li>`).join('');
     empty.hidden = all.length > 0;
-    range.textContent = all.length ? `${page * pageSize + 1}–${page * pageSize + shown.length} of ${all.length}` : '0 results';
-    pageLabel.textContent = `Page ${page + 1} of ${pages}`;
+    range.textContent = all.length ? L.range(page * pageSize + 1, page * pageSize + shown.length, all.length) : L.noResults;
+    pageLabel.textContent = L.page(page + 1, pages);
     pageCount = pages;
     $<HTMLButtonElement>('[data-dt-page="prev"]').disabled = page === 0;
     $<HTMLButtonElement>('[data-dt-page="next"]').disabled = page >= pages - 1;
@@ -378,17 +410,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     chips.innerHTML = active.map((f) => `
       <span class="dt-chip">
         <button type="button" class="dt-chip-main" data-dt-chip="${f.key}" aria-haspopup="true" aria-expanded="false"><span class="dt-chip-label">${f.label}</span><span class="dt-chip-value">${esc(f.value)}</span></button>
-        <button type="button" class="dt-chip-x" data-dt-unfilter="${f.key}" aria-label="Remove ${f.label} filter">${icon.x}</button>
-      </span>`).join('') + (active.length ? '<button type="button" class="dt-chip-clear" data-dt-clear>Clear all</button>' : '');
+        <button type="button" class="dt-chip-x" data-dt-unfilter="${f.key}" aria-label="${esc(L.removeFilter(f.label))}">${icon.x}</button>
+      </span>`).join('') + (active.length ? `<button type="button" class="dt-chip-clear" data-dt-clear>${esc(L.clearAll)}</button>` : '');
 
     // Bulk actions: the count and Clear on top, the actions below, when anything is selected
     bulk.hidden = selected.size === 0;
     bulk.innerHTML = selected.size ? `
       <div class="dt-bulk-head">
-        <span class="dt-bulk-count">${selected.size} selected</span>
+        <span class="dt-bulk-count">${esc(L.selected(selected.size))}</span>
         <span class="dt-bulk-tools">
-          ${layoutNow() === 'cards' && onPage < shown.length ? '<button type="button" class="dt-bulk-clear" data-dt-select-page>Select all</button>' : ''}
-          <button type="button" class="dt-bulk-clear" data-dt-deselect>Clear</button>
+          ${layoutNow() === 'cards' && onPage < shown.length ? `<button type="button" class="dt-bulk-clear" data-dt-select-page>${esc(L.selectAll)}</button>` : ''}
+          <button type="button" class="dt-bulk-clear" data-dt-deselect>${esc(L.clear)}</button>
         </span>
       </div>
       <div class="dt-bulk-actions">
@@ -397,12 +429,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
 
     // Saved views: Add view only appears once the table differs from the current view, since there's nothing new to save until then
     const dirty = JSON.stringify(state) !== JSON.stringify(views[activeView]?.state);
-    const nameForm = (value = '') => `<form class="dt-view-form" data-dt-view-form><input type="text" maxlength="24" placeholder="View name" aria-label="View name" data-dt-view-name value="${esc(value)}" /><button type="submit">Save</button></form>`;
+    const nameForm = (value = '') => `<form class="dt-view-form" data-dt-view-form><input type="text" maxlength="24" placeholder="${esc(L.viewName)}" aria-label="${esc(L.viewName)}" data-dt-view-name value="${esc(value)}" /><button type="submit">${esc(L.save)}</button></form>`;
     viewsEl.innerHTML = views.map((v, i) => naming === i ? nameForm(v.name)
-      : `<button type="button" class="dt-view${i === activeView ? ' is-active' : ''}" data-dt-view="${i}" aria-pressed="${i === activeView}"${i === activeView ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${esc(v.name)}${i === activeView && dirty ? '<span class="dt-view-dot" title="Changed"></span>' : ''}</button>`).join('') +
+      : `<button type="button" class="dt-view${i === activeView ? ' is-active' : ''}" data-dt-view="${i}" aria-pressed="${i === activeView}"${i === activeView ? ' aria-haspopup="true" aria-expanded="false"' : ''}>${esc(v.name)}${i === activeView && dirty ? '<span class="dt-view-dot" title="${esc(L.changed)}"></span>' : ''}</button>`).join('') +
       (naming === 'new' ? nameForm()
         : !dirty ? ''
-        : `<button type="button" class="dt-view-add" data-dt-add-view aria-label="Add view">${icon.plus}<span class="dt-view-add-label">Add view</span></button>`);
+        : `<button type="button" class="dt-view-add" data-dt-add-view aria-label="${esc(L.addView)}">${icon.plus}<span class="dt-view-add-label">${esc(L.addView)}</span></button>`);
     if (naming !== false) { const n = viewsEl.querySelector<HTMLInputElement>('[data-dt-view-name]')!; n.focus(); n.select(); }
     if (shownLayout === 'rows') freezeColumns(cols);
   }
@@ -417,10 +449,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   }
 
   // Doing an action to some rows, from a row's menu or the selection bar
-  function act(a: Action, ids: number[], option?: string) {
+  function act(a: Action, ids: string[], option?: string) {
     const who = ids.length === 1 ? nameOf(byId(ids[0])) : many(ids.length);
     if (a.removes) {
-      rows = rows.filter((r) => !ids.includes(r.id));
+      const gone = new Set(ids);
+      rows = rows.filter((r) => !gone.has(keyOf(r)));
+      reindex();
       ids.forEach((id) => selected.delete(id));
     } else {
       a.apply?.(ids.map(byId), option);
@@ -485,7 +519,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       ${f.dots ? `<span class="dt-dot" data-tone="${tone[o] ?? 'grey'}"></span>` : ''}<span>${esc(o)}</span>${on ? icon.check : ''}</button>`;
   };
   const back = (label: string) => `<button type="button" class="dt-opt dt-back" data-dt-back>${icon.left}<span>${label}</span></button>`;
-  const removeRow = (key: string) => `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-unfilter="${key}">${icon.x}<span>Remove filter</span></button>`;
+  const removeRow = (key: string) => `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-unfilter="${key}">${icon.x}<span>${esc(L.removeThisFilter)}</span></button>`;
   const searchBox = (attr: string, label: string, q: string) => `<div class="dt-menu-search"><input type="search" placeholder="${label}" aria-label="${label}" ${attr} value="${esc(q)}" autocomplete="off" />${clearX}</div>`;
 
   function filtersRoot(q = '') {
@@ -493,20 +527,20 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const cats = [...filterDefs.map((f) => ({ key: f.key, label: f.label, n: isOn(state.filters[f.key]) ? (condOf(f.key).op === 'is' || condOf(f.key).op === 'not' ? condOf(f.key).values.length : 1) : 0 })), ...(config.date ? [{ key: dateKey, label: config.date.label, n: dateRange(state.dates) ? 1 : 0 }] : [])]
       .filter((c) => !term || c.label.toLowerCase().includes(term));
     const opts = term ? filterDefs.flatMap((f) => f.options.filter((o) => o.toLowerCase().includes(term)).map((o) => ({ f, o }))) : [];
-    return `${searchBox('data-dt-filter-search', 'Search filters', q)}
+    return `${searchBox('data-dt-filter-search', esc(L.searchFilters), q)}
       <div class="dt-menu-list" data-dt-filter-list>
         ${cats.map((c) => `<button type="button" class="dt-opt" data-dt-cat="${c.key}"><span>${c.label}</span>${c.n ? `<span class="dt-count">${c.n}</span>` : ''}${icon.right}</button>`).join('')}
-        ${opts.length ? `<p class="dt-menu-heading">Values</p>${opts.map(({ f, o }) => optionRow(f, o)).join('')}` : ''}
-        ${!cats.length && !opts.length ? '<p class="dt-menu-none">No matching filters</p>' : ''}
+        ${opts.length ? `<p class="dt-menu-heading">${esc(L.values)}</p>${opts.map(({ f, o }) => optionRow(f, o)).join('')}` : ''}
+        ${!cats.length && !opts.length ? `<p class="dt-menu-none">${esc(L.noMatchingFilters)}</p>` : ''}
       </div>
-      ${anyFilter() ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-remove-filters>${icon.x}<span>Remove all filters</span></button>` : ''}`;
+      ${anyFilter() ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-remove-filters>${icon.x}<span>${esc(L.removeAllFilters)}</span></button>` : ''}`;
   }
 
   // Each filter's values can be searched too
   const subList = (f: Filter, q: string) => {
     const term = q.trim().toLowerCase();
     const opts = f.options.filter((o) => !term || o.toLowerCase().includes(term));
-    return `<div class="dt-menu-list" data-dt-sub-list>${opts.map((o) => optionRow(f, o)).join('') || '<p class="dt-menu-none">No matches</p>'}</div>`;
+    return `<div class="dt-menu-list" data-dt-sub-list>${opts.map((o) => optionRow(f, o)).join('') || `<p class="dt-menu-none">${esc(L.noMatches)}</p>`}</div>`;
   };
   // One column's filter: the condition, then the values to tick or the text to look for
   function filterSub(key: string, fromChip: boolean, q = '') {
@@ -516,16 +550,16 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const ops: Op[] = f ? ['is', 'not', 'has', 'lacks'] : ['has', 'lacks'];
     const picking = c.op === 'is' || c.op === 'not';
     return `${fromChip ? `<p class="dt-menu-heading">${esc(label)}</p>` : back(esc(label))}
-      <div class="dt-cond"><select data-dt-op="${key}" aria-label="${esc(label)} condition">${ops.map((o) => `<option value="${o}"${o === c.op ? ' selected' : ''}>${opNames[o]}</option>`).join('')}</select></div>
-      ${picking && f ? `${searchBox('data-dt-sub-search', `Search ${f.label.toLowerCase()}`, q)}${subList(f, q)}` : ''}
-      ${!picking ? `<div class="dt-menu-search"><input type="search" placeholder="Type some text" aria-label="${esc(label)} ${opNames[c.op]}" data-dt-text="${key}" value="${esc(c.text)}" autocomplete="off" />${clearX}</div>` : ''}
+      <div class="dt-cond"><select data-dt-op="${key}" aria-label="${esc(L.condition(label))}">${ops.map((o) => `<option value="${o}"${o === c.op ? ' selected' : ''}>${opNames[o]}</option>`).join('')}</select></div>
+      ${picking && f ? `${searchBox('data-dt-sub-search', esc(L.searchValues(f.label)), q)}${subList(f, q)}` : ''}
+      ${!picking ? `<div class="dt-menu-search"><input type="search" placeholder="${esc(L.typeText)}" aria-label="${esc(label)} ${opNames[c.op]}" data-dt-text="${key}" value="${esc(c.text)}" autocomplete="off" />${clearX}</div>` : ''}
       ${isOn(state.filters[key]) ? removeRow(key) : ''}`;
   }
 
   // Date fields have no placeholder of their own (and iPhones show them blank), so an empty one gets a "Pick a date" overlay
   const dateField = (name: string, label: string, value: string) => `<label><span>${label}</span><span class="dt-date-field">
       <input type="date" name="${name}" min="${iso(config.date!.earliest)}" max="${iso(today)}" value="${value}"${value ? '' : ' data-empty'} />
-      <span class="dt-date-ph" aria-hidden="true">Pick a date</span></span></label>`;
+      <span class="dt-date-ph" aria-hidden="true">${esc(L.pickADate)}</span></span></label>`;
 
   function dateSub(fromChip: boolean, _fromColumn = false) {
     const d = state.dates;
@@ -540,34 +574,34 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
         }).join('')}
       </div>
       <div class="dt-menu-rule"></div>
-      <p class="dt-menu-heading">Custom range</p>
+      <p class="dt-menu-heading">${esc(L.customRange)}</p>
       <form class="dt-dates" data-dt-dates>
-        ${dateField('from', 'From', custom ? d.from : dr ? iso(dr[0]) : '')}
-        ${dateField('to', 'To', custom ? d.to : dr ? iso(dr[1]) : '')}
-        <button type="submit">Apply</button>
+        ${dateField('from', esc(L.from), custom ? d.from : dr ? iso(dr[0]) : '')}
+        ${dateField('to', esc(L.to), custom ? d.to : dr ? iso(dr[1]) : '')}
+        <button type="submit">${esc(L.apply)}</button>
       </form>
       ${dr ? removeRow(dateKey) : ''}`;
   }
 
   function viewMenu() {
-    return `<p class="dt-menu-heading">Layout</p>
-      <div class="dt-seg" role="group" aria-label="Layout">
-        ${(['rows', 'cards'] as const).map((l) => `<button type="button" data-dt-layout="${l}" aria-pressed="${layoutNow() === l}">${l === 'rows' ? 'Rows' : 'Cards'}</button>`).join('')}
+    return `<p class="dt-menu-heading">${esc(L.layout)}</p>
+      <div class="dt-seg" role="group" aria-label="${esc(L.layout)}">
+        ${(['rows', 'cards'] as const).map((l) => `<button type="button" data-dt-layout="${l}" aria-pressed="${layoutNow() === l}">${esc(l === 'rows' ? L.rows : L.cards)}</button>`).join('')}
       </div>
-      <button type="button" class="dt-opt" data-dt-sort-menu><span>Sort</span><span class="dt-opt-note">${esc(state.sort.map((x) => `${colOf(x.key).label} ${x.dir === 1 ? '↑' : '↓'}`).join(', '))}</span>${icon.right}</button>
-      <button type="button" class="dt-opt" data-dt-freeze-menu><span>Freeze columns</span><span class="dt-opt-note">${state.frozen.length || 'None'}</span>${icon.right}</button>
+      <button type="button" class="dt-opt" data-dt-sort-menu><span>${esc(L.sort)}</span><span class="dt-opt-note">${esc(state.sort.map((x) => `${colOf(x.key).label} ${x.dir === 1 ? '↑' : '↓'}`).join(', '))}</span>${icon.right}</button>
+      <button type="button" class="dt-opt" data-dt-freeze-menu><span>${esc(L.freezeColumns)}</span><span class="dt-opt-note">${state.frozen.length || esc(L.none)}</span>${icon.right}</button>
       <div class="dt-menu-rule"></div>
-      <p class="dt-menu-heading">Columns</p>
+      <p class="dt-menu-heading">${esc(L.columns)}</p>
       <div class="dt-menu-list">${columns.map((c) => {
         const on = !state.hidden.includes(c.key);
         return c.key === title
-          ? `<button type="button" class="dt-opt" disabled><span>${c.label}</span><span class="dt-opt-note">Always shown</span></button>`
+          ? `<button type="button" class="dt-opt" disabled><span>${c.label}</span><span class="dt-opt-note">${esc(L.alwaysShown)}</span></button>`
           : `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-col="${c.key}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
       }).join('')}</div>
       <div class="dt-menu-rule"></div>
-      <p class="dt-menu-heading">Density</p>
-      <div class="dt-seg" role="group" aria-label="Density">
-        ${(['comfortable', 'compact'] as const).map((d) => `<button type="button" data-dt-density="${d}" aria-pressed="${state.density === d}">${d === 'comfortable' ? 'Comfortable' : 'Compact'}</button>`).join('')}
+      <p class="dt-menu-heading">${esc(L.density)}</p>
+      <div class="dt-seg" role="group" aria-label="${esc(L.density)}">
+        ${(['comfortable', 'compact'] as const).map((d) => `<button type="button" data-dt-density="${d}" aria-pressed="${state.density === d}">${esc(d === 'comfortable' ? L.comfortable : L.compact)}</button>`).join('')}
       </div>`;
   }
 
@@ -575,15 +609,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   // Saved with the view, and where a header's third click goes back to
   function sortMenu() {
     const rest = columns.filter((c) => !state.sort.some((x) => x.key === c.key));
-    return `${back('Sort')}
+    return `${back(esc(L.sort))}
       <div class="dt-sort-levels">${state.sort.map((x, i) => `
         <div class="dt-sort-level">
           <span class="dt-sort-n">${i + 1}</span>
-          <span class="dt-sort-name">${i ? 'then ' : ''}${esc(colOf(x.key).label)}</span>
-          <button type="button" class="dt-sort-dir" data-dt-sort-flip="${i}" aria-label="${x.dir === 1 ? 'Ascending' : 'Descending'}, switch direction">${x.dir === 1 ? icon.up : icon.down}${x.dir === 1 ? 'Asc' : 'Desc'}</button>
-          <button type="button" class="dt-sort-x" data-dt-sort-remove="${i}" aria-label="Remove ${esc(colOf(x.key).label)} from sort"${state.sort.length === 1 ? ' disabled' : ''}>${icon.x}</button>
+          <span class="dt-sort-name">${esc(i ? L.then(colOf(x.key).label) : colOf(x.key).label)}</span>
+          <button type="button" class="dt-sort-dir" data-dt-sort-flip="${i}" aria-label="${esc(L.switchDirection(x.dir === 1 ? L.ascending : L.descending))}">${x.dir === 1 ? icon.up : icon.down}${esc(x.dir === 1 ? L.asc : L.desc)}</button>
+          <button type="button" class="dt-sort-x" data-dt-sort-remove="${i}" aria-label="${esc(L.removeFromSortNamed(colOf(x.key).label))}"${state.sort.length === 1 ? ' disabled' : ''}>${icon.x}</button>
         </div>`).join('')}</div>
-      ${rest.length ? `<div class="dt-menu-rule"></div><p class="dt-menu-heading">Then by</p>
+      ${rest.length ? `<div class="dt-menu-rule"></div><p class="dt-menu-heading">${esc(L.thenBy)}</p>
       <div class="dt-menu-list">${rest.map((c) => `<button type="button" class="dt-opt" data-dt-sort-add="${c.key}">${icon.plus}<span>${c.label}</span></button>`).join('')}</div>` : ''}`;
   }
 
@@ -602,24 +636,24 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const frozen = state.frozen.includes(key);
     const isDate = key === dateKey && !!config.date;
     const filtered = isDate ? !!dateRange(state.dates) : isOn(state.filters[key]);
-    const item = (attr: string, ic: string, label: string, extra = '') => `<button type="button" class="dt-opt" ${attr}>${ic}<span>${label}</span>${extra}</button>`;
+    const item = (attr: string, ic: string, label: string, extra = '') => `<button type="button" class="dt-opt" ${attr}>${ic}<span>${esc(label)}</span>${extra}</button>`;
     return `<p class="dt-menu-heading">${esc(c.label)}</p>
-      ${item('data-dt-col-sort="1"', icon.up, 'Sort ascending', only && state.sort[0].dir === 1 ? icon.check : '')}
-      ${item('data-dt-col-sort="-1"', icon.down, 'Sort descending', only && state.sort[0].dir === -1 ? icon.check : '')}
-      ${at < 0 ? item('data-dt-col-sort-add', icon.plus, 'Add to sort') : state.sort.length > 1 ? item('data-dt-col-sort-remove', icon.x, 'Remove from sort') : ''}
+      ${item('data-dt-col-sort="1"', icon.up, L.sortAscending, only && state.sort[0].dir === 1 ? icon.check : '')}
+      ${item('data-dt-col-sort="-1"', icon.down, L.sortDescending, only && state.sort[0].dir === -1 ? icon.check : '')}
+      ${at < 0 ? item('data-dt-col-sort-add', icon.plus, L.addToSort) : state.sort.length > 1 ? item('data-dt-col-sort-remove', icon.x, L.removeFromSort) : ''}
       <div class="dt-menu-rule"></div>
-      ${item('data-dt-col-filter', icon.filter, 'Filter', `${filtered ? '<span class="dt-count">1</span>' : ''}${icon.right}`)}
+      ${item('data-dt-col-filter', icon.filter, L.filter, `${filtered ? '<span class="dt-count">1</span>' : ''}${icon.right}`)}
       <div class="dt-menu-rule"></div>
-      ${item(`data-dt-col-move="-1"${pos <= 0 ? ' disabled' : ''}`, icon.left, 'Move left')}
-      ${item(`data-dt-col-move="1"${pos >= group.length - 1 ? ' disabled' : ''}`, icon.right, 'Move right')}
-      ${item('data-dt-col-freeze', icon.pin, frozen ? 'Unfreeze column' : 'Freeze column')}
-      ${state.widths[key] ? item('data-dt-col-width', icon.width, 'Reset width') : ''}
-      ${key !== title ? `<div class="dt-menu-rule"></div>${item('data-dt-col-hide', icon.hide, 'Hide column')}` : ''}`;
+      ${item(`data-dt-col-move="-1"${pos <= 0 ? ' disabled' : ''}`, icon.left, L.moveLeft)}
+      ${item(`data-dt-col-move="1"${pos >= group.length - 1 ? ' disabled' : ''}`, icon.right, L.moveRight)}
+      ${item('data-dt-col-freeze', icon.pin, frozen ? L.unfreezeColumn : L.freezeColumn)}
+      ${state.widths[key] ? item('data-dt-col-width', icon.width, L.resetWidth) : ''}
+      ${key !== title ? `<div class="dt-menu-rule"></div>${item('data-dt-col-hide', icon.hide, L.hideColumn)}` : ''}`;
   }
 
   // Freeze columns: tick any column and it moves to the front and stays put
   function freezeMenu() {
-    return `${back('Freeze columns')}
+    return `${back(esc(L.freezeColumns))}
       <div class="dt-menu-list">${columns.filter((c) => !state.hidden.includes(c.key)).map((c) => {
         const on = state.frozen.includes(c.key);
         return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-freeze="${c.key}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
@@ -627,13 +661,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   }
 
   // An action's choices, like who to assign to
-  function choicesMenu(a: Action, fromRow?: number) {
+  function choicesMenu(a: Action, fromRow?: string) {
     return `${fromRow !== undefined ? back(a.label) : `<p class="dt-menu-heading">${a.label}</p>`}
       <div class="dt-menu-list">${a.options!.map((o) => `<button type="button" class="dt-opt" data-dt-choose="${esc(o)}"><span>${esc(o)}</span></button>`).join('')}</div>`;
   }
 
   // A row's own menu: the same actions as the selection bar, with anything that takes the row away last
-  function rowMenu(id: number) {
+  function rowMenu(id: string) {
     const r = byId(id);
     const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${a.disabled?.(r) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
     const keep = actionDefs.filter((a) => !a.removes), go = actionDefs.filter((a) => a.removes);
@@ -646,10 +680,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const dirty = JSON.stringify(state) !== JSON.stringify(views[activeView].state);
     const fixed = activeView === 0;
     const items = [
-      dirty && !fixed ? `<button type="button" class="dt-opt" data-dt-view-save>${icon.check}<span>Save changes</span></button>` : '',
-      dirty ? `<button type="button" class="dt-opt" data-dt-view-discard>${icon.undo}<span>Discard changes</span></button>` : '',
-      !fixed ? `<button type="button" class="dt-opt" data-dt-view-rename>${icon.pencil}<span>Rename</span></button>` : '',
-      !fixed ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-view-delete>${icon.trash}<span>Delete view</span></button>` : '',
+      dirty && !fixed ? `<button type="button" class="dt-opt" data-dt-view-save>${icon.check}<span>${esc(L.saveChanges)}</span></button>` : '',
+      dirty ? `<button type="button" class="dt-opt" data-dt-view-discard>${icon.undo}<span>${esc(L.discardChanges)}</span></button>` : '',
+      !fixed ? `<button type="button" class="dt-opt" data-dt-view-rename>${icon.pencil}<span>${esc(L.rename)}</span></button>` : '',
+      !fixed ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-view-delete>${icon.trash}<span>${esc(L.deleteView)}</span></button>` : '',
     ].join('');
     return items ? `<p class="dt-menu-heading">${esc(views[activeView].name)}</p>${items}` : '';
   }
@@ -657,23 +691,27 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   // Reset: put the sort and columns back to how the view has them, one part at a time or all at once
   function resetMenu() {
     const changed = changedParts();
-    return `<p class="dt-menu-heading">Back to ${esc(views[activeView].name)}</p>
-      ${changed.map((p) => `<button type="button" class="dt-opt" data-dt-reset="${p.id}">${icon.undo}<span>${p.label}</span></button>`).join('')}
-      ${changed.length > 1 ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-reset="all">${icon.undo}<span>Reset all</span></button>` : ''}`;
+    return `<p class="dt-menu-heading">${esc(L.backTo(views[activeView].name))}</p>
+      ${changed.map((p) => `<button type="button" class="dt-opt" data-dt-reset="${p.id}">${icon.undo}<span>${esc(p.label)}</span></button>`).join('')}
+      ${changed.length > 1 ? `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-reset="all">${icon.undo}<span>${esc(L.resetAll)}</span></button>` : ''}`;
   }
 
-  // Pages: jump straight to any page
+  // Pages: jump straight to any page (by number, when there are too many to list), and pick how many rows a page has
   function pagesMenu() {
-    return `<p class="dt-menu-heading">Go to page</p>
-      <div class="dt-menu-list">${Array.from({ length: pageCount }, (_, i) => `<button type="button" class="dt-opt${i === page ? ' is-on' : ''}" data-dt-goto="${i}" aria-current="${i === page}"><span>Page ${i + 1}</span>${i === page ? icon.check : ''}</button>`).join('')}</div>`;
+    const sizes = config.pageSizes?.length ? `<div class="dt-menu-rule"></div><p class="dt-menu-heading">${esc(L.rowsPerPage)}</p>
+      <div class="dt-seg" role="group" aria-label="${esc(L.rowsPerPage)}">${config.pageSizes.map((n) => `<button type="button" data-dt-page-size="${n}" aria-pressed="${n === pageSize}">${n}</button>`).join('')}</div>` : '';
+    const pages = pageCount > 100
+      ? `<form class="dt-goto" data-dt-goto-form><input type="number" min="1" max="${pageCount}" value="${page + 1}" aria-label="${esc(L.goToPage)}" data-dt-goto-input /><button type="submit">${esc(L.go)}</button></form>`
+      : `<div class="dt-menu-list">${Array.from({ length: pageCount }, (_, i) => `<button type="button" class="dt-opt${i === page ? ' is-on' : ''}" data-dt-goto="${i}" aria-current="${i === page}"><span>${esc(L.pageN(i + 1))}</span>${i === page ? icon.check : ''}</button>`).join('')}</div>`;
+    return `<p class="dt-menu-heading">${esc(L.goToPage)}</p>${pages}${sizes}`;
   }
 
   // Export: everything, what the current filters show, or just the selected rows
   function exportMenu() {
     const inView = results().length;
     const item = (which: string, label: string, n: number) => `<button type="button" class="dt-opt" data-dt-export="${which}">${icon.export}<span>${label}</span><span class="dt-opt-note">${n}</span></button>`;
-    return `<p class="dt-menu-heading">Export as CSV</p>
-      ${selected.size ? item('selected', 'Selected rows', selected.size) : ''}${item('view', 'Current view', inView)}${item('all', `All ${noun[1]}`, rows.length)}`;
+    return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
+      ${selected.size ? item('selected', esc(L.selectedRows), selected.size) : ''}${item('view', esc(L.currentView), inView)}${item('all', esc(L.allRows(plural)), rows.length)}`;
   }
 
   // The CSV: the columns on show, in their order, with dates as YYYY-MM-DD and values as stored
@@ -684,17 +722,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => (c.type === 'date' ? iso(r[c.key] as number) : r[c.key] ?? ''))))].join('\r\n');
   }
   function exportRows(which: string) {
-    const out = which === 'selected' ? results().filter((r) => selected.has(r.id)) : which === 'view' ? results() : rows;
+    const out = which === 'selected' ? results().filter((r) => selected.has(keyOf(r))) : which === 'view' ? results() : rows;
     const csv = toCsv(out);
     if (config.onExport) config.onExport(csv, out);
     else {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-      a.download = `${noun[1].replace(/[^\p{L}\p{N}]+/gu, '-')}.csv`;
+      a.download = `${plural.replace(/[^\p{L}\p{N}]+/gu, '-')}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     }
-    say(`Exported ${many(out.length)}`);
+    say(L.exported(many(out.length)));
   }
 
   // Which menu is open, so it can be redrawn in place after a change
@@ -706,8 +744,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     | { kind: 'view' }
     | { kind: 'freeze' }
     | { kind: 'sort' }
-    | { kind: 'row'; id: number }
-    | { kind: 'choices'; action: string; ids: number[]; fromRow?: number }
+    | { kind: 'row'; id: string }
+    | { kind: 'choices'; action: string; ids: string[]; fromRow?: string }
     | { kind: 'export' }
     | { kind: 'pages' }
     | { kind: 'reset' }
@@ -956,6 +994,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       closeMenu();
       render();
       scroll.scrollTop = 0;
+    } else if ((el = hit('[data-dt-page-size]'))) {
+      // Keep the first row on show in view when the page size changes
+      const first = page * pageSize;
+      pageSize = Number(el.dataset.dtPageSize);
+      page = Math.floor(first / pageSize);
+      render();
+      draw();
+      scroll.scrollTop = 0;
     } else if ((el = hit('[data-dt-page]'))) {
       page += el.dataset.dtPage === 'next' ? 1 : -1;
       render();
@@ -963,7 +1009,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
 
     // Actions, from a row's menu or the selection bar
     } else if ((el = hit('[data-dt-row]'))) {
-      open(el, { kind: 'row', id: Number(el.dataset.dtRow) }, keyboard);
+      open(el, { kind: 'row', id: el.dataset.dtRow! }, keyboard);
     } else if ((el = hit('[data-dt-do]')) && current?.kind === 'row') {
       const a = actionById(el.dataset.dtDo!);
       if (a.options) { current = { kind: 'choices', action: a.id, ids: [current.id], fromRow: current.id }; draw(); }
@@ -993,7 +1039,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       if (viewOptions()) open(el, { kind: 'viewopts' }, keyboard);
     } else if (hit('[data-dt-view-save]')) {
       views[activeView].state = copy(state);
-      say(`${views[activeView].name} saved`);
+      say(L.saved(views[activeView].name));
       closeMenu();
       render();
     } else if (hit('[data-dt-view-discard]')) {
@@ -1005,7 +1051,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     } else if (hit('[data-dt-view-delete]')) {
       const gone = views.splice(activeView, 1)[0];
       activeView = 0;
-      say(`${gone.name} deleted`);
+      say(L.deleted(gone.name));
       switchTo(views[0].state);
     } else if ((el = hit('[data-dt-view]'))) {
       activeView = Number(el.dataset.dtView);
@@ -1029,7 +1075,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       return;
     }
     if (t.matches('[data-dt-select]')) {
-      const id = Number(t.dataset.dtSelect);
+      const id = t.dataset.dtSelect!;
       if (t.checked) selected.add(id); else selected.delete(id);
       render();
     } else if (t.matches('[data-dt-select-all]')) {
@@ -1041,6 +1087,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   root.addEventListener('submit', (e) => {
     e.preventDefault();
     const form = e.target as HTMLFormElement;
+    if (form.matches('[data-dt-goto-form]')) {
+      const n = Number(form.querySelector<HTMLInputElement>('[data-dt-goto-input]')!.value);
+      if (n >= 1 && n <= pageCount) { page = Math.round(n) - 1; closeMenu(); render(); scroll.scrollTop = 0; }
+      return;
+    }
     if (form.matches('[data-dt-dates]')) {
       const data = new FormData(form);
       const from = String(data.get('from') || ''), to = String(data.get('to') || '');

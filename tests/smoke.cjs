@@ -137,6 +137,36 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     await page.waitForFunction(() => document.querySelector('#tabs [data-dt-range]')?.textContent === '1–25 of 64');
   });
 
+  console.log('Settings');
+  const settings = page.locator('#settings .dt');
+  await check('labels, locale and page size apply', async () => {
+    expect(await rows(settings).count() === 10, `expected 10 rows, got ${await rows(settings).count()}`);
+    expect(await range(settings).textContent() === '1–10 von 38', `range was "${await range(settings).textContent()}"`);
+    expect(await settings.locator('[data-dt-page-label]').textContent() === 'Seite 1 von 4', 'page label not relabelled');
+    expect(await settings.locator('[data-dt-search]').getAttribute('placeholder') === 'Suchen', 'search placeholder not relabelled');
+    expect((await settings.locator('[data-dt-open="filters"]').textContent()).trim() === 'Filter', 'Filters button not relabelled');
+    const due = await settings.locator('[data-dt-body] tr').first().evaluate((tr) => tr.children[4].textContent.trim());
+    expect(/^\d{1,2}\. \S+$/.test(due), `date not German: "${due}"`);
+  });
+  await check('the pages menu changes the page size', async () => {
+    await settings.locator('[data-dt-page-label]').click();
+    await settings.locator('[data-dt-page-size="25"]').click();
+    expect(await rows(settings).count() === 25, `expected 25 rows, got ${await rows(settings).count()}`);
+    expect(await range(settings).textContent() === '1–25 von 38', `range was "${await range(settings).textContent()}"`);
+    await page.keyboard.press('Escape');
+  });
+  await check('string ids: select and act on a row', async () => {
+    const first = settings.locator('[data-dt-body] [data-dt-select]').first();
+    expect((await first.getAttribute('data-dt-select')).startsWith('T-'), 'ids are not the string ids');
+    await first.check();
+    expect(await settings.locator('.dt-bulk-count').textContent() === '1 ausgewählt', 'selection not counted');
+    const name = await settings.locator('[data-dt-body] tr').first().locator('.dt-name > span:last-child').textContent();
+    await settings.locator('[data-dt-bulk-do="delete"]').click();
+    expect(await range(settings).textContent() === '1–25 von 37', `range after delete was "${await range(settings).textContent()}"`);
+    expect(!(await settings.locator('.dt-bulk').isVisible()), 'bulk bar still showing');
+    expect((await settings.locator('.dt-toast').textContent()).startsWith(name), 'toast does not name the row');
+  });
+
   console.log('React');
   await check('<DataTable> mounts one table', async () => {
     const t = page.locator('[data-react-single] .dt');

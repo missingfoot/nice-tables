@@ -14,6 +14,25 @@ const tabs: TableTab[] = [
 
 mountTable(document.getElementById('single')!, referrals());
 mountTableTabs(document.getElementById('tabs')!, { label: 'Data in the table below', tabs });
+
+// Settings: a locale for dates and numbers, a page size with choices, and some of the words changed
+mountTable(document.getElementById('settings')!, {
+  ...tasks(),
+  locale: 'de-DE',
+  pageSize: 10,
+  pageSizes: [10, 25, 50],
+  labels: {
+    search: 'Suchen',
+    searchLabel: () => 'Aufgaben durchsuchen',
+    filters: 'Filter',
+    view: 'Ansicht',
+    export: 'Exportieren',
+    range: (from, to, total) => `${from}–${to} von ${total}`,
+    page: (page, pages) => `Seite ${page} von ${pages}`,
+    selected: (n) => `${n} ausgewählt`,
+    noMatch: () => 'Keine Aufgaben gefunden.',
+  },
+});
 mountReact(document.getElementById('react')!, tabs);
 
 // Light and dark: the tables follow data-theme on <html>

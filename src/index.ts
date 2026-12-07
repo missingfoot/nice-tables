@@ -2,10 +2,12 @@
 // behind folder tabs, loading each the first time its tab is picked. Both return a function that takes it away again.
 
 import { fillTable, type TableConfig } from './engine';
+import type { Labels } from './labels';
 import { tableMarkup, uniqueId } from './markup';
 
 export { icon } from './engine';
-export type { Action, Column, Filter, Row, Sort, TableConfig, Value, ViewPreset } from './engine';
+export type { Action, Column, Filter, Id, Row, Sort, TableConfig, Value, ViewPreset } from './engine';
+export { defaultLabels, type Labels } from './labels';
 export { tableMarkup } from './markup';
 
 /**
@@ -15,7 +17,7 @@ export { tableMarkup } from './markup';
  */
 export function mountTable(root: HTMLElement, config: TableConfig): () => void {
   if (root.querySelector('[data-dt-search]')) return fillTable(root, config);
-  const el = blankTable();
+  const el = blankTable(config.labels);
   if (config.name) { el.setAttribute('role', 'region'); el.setAttribute('aria-label', config.name); }
   root.append(el);
   const stop = fillTable(el, config);
@@ -23,10 +25,10 @@ export function mountTable(root: HTMLElement, config: TableConfig): () => void {
 }
 
 /** An empty table, ready to fill */
-function blankTable() {
+function blankTable(labels?: Partial<Labels>) {
   const el = document.createElement('div');
   el.className = 'dt';
-  el.innerHTML = tableMarkup(uniqueId());
+  el.innerHTML = tableMarkup(uniqueId(), labels);
   return el;
 }
 

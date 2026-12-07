@@ -650,6 +650,28 @@
     .dt-btn svg { width: 19px; height: 19px; }
 }
 
+/* Go to page: a number and Go, when there are too many pages to list */
+.dt-goto { display: flex; gap: 6px; margin: 0; padding: 4px; }
+.dt-goto input {
+    flex: 1;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--dt-border);
+    border-radius: 8px;
+    background: var(--dt-bg);
+    font: inherit;
+    color: var(--dt-text);
+}
+.dt-goto button {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--dt-active-bg);
+    color: var(--dt-active-text) !important;
+    text-align: center;
+}
+
 /* The date filter: presets, then a custom range */
 .dt-dates { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; padding: 2px 4px 4px; }
 .dt-dates label { min-width: 0; }

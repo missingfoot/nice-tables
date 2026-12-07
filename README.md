@@ -122,10 +122,11 @@ In React: `<DataTableTabs tabs={tabs} label="…" selected={0} />`, with `tabs` 
 
 ```ts
 type Value = string | number;
-type Row = { id: number } & Record<string, Value>;
+type Id = string | number;
+type Row = { id: Id } & Record<string, Value>;
 ```
 
-Each row needs a unique numeric `id`. Dates are timestamps in milliseconds (UTC).
+Each row needs a unique `id`, a number or a string. Ids are compared as strings, so `7` and `"7"` are the same row. Dates are timestamps in milliseconds (UTC).
 
 | Key | Type | What it does |
 | --- | --- | --- |
@@ -148,6 +149,10 @@ Each row needs a unique numeric `id`. Dates are timestamps in milliseconds (UTC)
 | `card` | `{ sub, badges, corner? }` | How a card shows a row: `sub` is its second line, `badges` the values shown as badges, and `corner` what goes top right (the date, unless this says otherwise). |
 | `actions` | `Action[]` | What can be done to rows, from the selection bar and each row's menu. See below. |
 | `onExport` | `(csv: string, rows: Row[]) => void` | Export hands the CSV here instead of downloading it as a file. Optional. |
+| `pageSize` | `number` | Rows on a page. Default 25. |
+| `pageSizes` | `number[]` | Page sizes to choose from in the pages menu (the "Page 1 of 3" button), like `[25, 50, 100]`. Left out, there's no choice. |
+| `locale` | `string` | The locale for dates (and the number and currency cells). Default `'en-GB'`. |
+| `labels` | `Partial<Labels>` | Any of the table's words, to reword or translate them. See [Words and languages](#words-and-languages). |
 
 ### Column
 
@@ -181,6 +186,28 @@ Actions change the table's own copy of the data. To save changes elsewhere, do i
 ### Export
 
 Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD and other values as stored. It offers the selected rows (when there are any), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
+
+## Words and languages
+
+Every word the table shows is in one object, `Labels`, with English defaults exported as `defaultLabels`. Pass any of them as `labels` and the rest stay as they are. Words with a value in them are functions:
+
+```ts
+mountTable(el, {
+  ...config,
+  locale: 'de-DE',
+  labels: {
+    search: 'Suchen',
+    searchLabel: (plural) => `${plural} durchsuchen`,
+    filters: 'Filter',
+    range: (from, to, total) => `${from}–${to} von ${total}`,
+    page: (page, pages) => `Seite ${page} von ${pages}`,
+    selected: (n) => `${n} ausgewählt`,
+    count: (n, [one, many]) => `${n} ${n === 1 ? one : many}`,
+  },
+});
+```
+
+The full list is the `Labels` type (in `src/labels.ts`): the bar, chips and empty state, the footer and pages menu, selection, saved views, filters and their conditions, the date presets, the View menu, the column menu, export, and the words some cells use. `locale` changes how dates are written ("27 Nov" in `en-GB`, "27. Nov." in `de-DE`); the words stay as `labels` has them.
 
 ## Theming
 
