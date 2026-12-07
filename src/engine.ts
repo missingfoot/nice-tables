@@ -611,6 +611,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
   const missing = (v: unknown) => v == null || v === '' || (typeof v === 'number' && Number.isNaN(v)) || (Array.isArray(v) && !v.length);
   const sortKey = (v: string | number) => (missing(v) ? null : v);
+  // A date as a number (a timestamp), or NaN for no date: null, '', ' ', false, a list, or not a number
+  const dateOf = (v: unknown) => (missing(v) || typeof v === 'boolean' || Array.isArray(v) || (typeof v === 'string' && !v.trim()) ? NaN : Number(v));
+  const isDateCol = (key: string) => key === dateKey || colOf(key)?.type === 'date';
+  const dateSort = (v: unknown) => { const d = dateOf(v); return Number.isFinite(d) ? d : null; };
 
   // For speed on big tables, a few things are worked out once and kept until the rows change: each row's search text,
   // the rows in sorted order (sorted once per sort, each row's sort keys looked up once), and the last result, so
@@ -635,14 +639,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
-      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : sortKey(sortable(r[key]))) };
+      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : isDateCol(key) ? dateSort(r[key]) : sortKey(sortable(r[key]))) };
     });
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
-    // No date (null, '', ' ', false, a list, not a number) is null, not 0: those rows go last
-    const dateOf = (v: unknown) => (missing(v) || typeof v === 'boolean' || Array.isArray(v) || (typeof v === 'string' && !v.trim()) ? NaN : Number(v));
-    const dates = dateKey ? list.map((e) => { const d = dateOf(e.row[dateKey]); return Number.isFinite(d) ? d : null; }) : null;
+    // No date is null, not 0: those rows go last
+    const dates = dateKey ? list.map((e) => dateSort(e.row[dateKey])) : null;
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
@@ -679,7 +682,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       found = from.filter((e) => {
         if (q && !e.text.includes(q)) return false;
         const r = e.row;
-        if (dr && dateKey && ((r[dateKey] as number) < dr[0] || (r[dateKey] as number) > dr[1])) return false;
+        // With dates chosen, a row without a date (or with one that isn't a number) is outside them
+        if (dr && dateKey) { const d = dateOf(r[dateKey]); if (!(d >= dr[0] && d <= dr[1])) return false; }
         return conds.every(([k, c]) => matches(r, k, c));
       });
     }

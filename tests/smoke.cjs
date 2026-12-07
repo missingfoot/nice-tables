@@ -398,6 +398,46 @@ async function until(fn, ms = 3000) {
     await button('reset').click();
     expect(!wrong.length, `rows without a date not last in: ${wrong.join(', ')}`);
   });
+  await check('dates chosen: rows without a date (or with one that isn\'t a number) are left out', async () => {
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      const blanks = { 1: undefined, 2: 'n/a', 3: '', 4: false };
+      try {
+        t.setRows(keep.map((r, i) => (i in blanks ? { ...r, received: blanks[i] } : r)));
+        t.setState({ dates: { preset: 'custom', from: '1970-01-02', to: '2100-01-01' } });
+        return document.querySelector('#control [data-dt-range]').textContent;
+      } finally {
+        t.setRows(keep);
+        t.setState({ dates: { preset: '' } });
+      }
+    });
+    expect(got === '1–25 of 60', `range ${got}`);
+  });
+  await check('sorting by a date column puts \' \', false and text after every date, both ways', async () => {
+    const wrong = await page.evaluate(() => {
+      const t = window.demoTables.control;
+      const keep = t.getRows();
+      const ids = () => [...document.querySelectorAll('#control [data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow);
+      const blanks = { 1: ' ', 2: false, 3: 'n/a' };
+      const rows = keep.map((r, i) => (i in blanks ? { ...r, received: blanks[i] } : i === 4 ? { ...r, received: Date.UTC(1965, 0, 1) } : r));
+      const want = Object.keys(blanks).map((i) => String(rows[i].id)).sort().join();
+      const out = [];
+      try {
+        t.setRows(rows);
+        for (const dir of [1, -1]) {
+          t.setState({ sort: [{ key: 'received', dir }], pageSize: 100 });
+          if (ids().slice(-3).sort().join() !== want) out.push(dir === 1 ? 'oldest first' : 'newest first');
+        }
+        return out;
+      } finally {
+        t.setRows(keep);
+        t.setState({ pageSize: 25 });
+      }
+    });
+    await button('reset').click();
+    expect(!wrong.length, `not last: ${wrong.join(', ')}`);
+  });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
     const title = await ctl.locator('.dt-view-dot').getAttribute('title');
