@@ -191,7 +191,7 @@ type Id = string | number;
 type Row = { id: Id } & Record<string, Value>;
 ```
 
-Each row needs a unique `id`, a number or a string. Ids are compared as strings, so `7` and `"7"` are the same row. A row that isn't an object, or whose `id` can't be turned into text (an object with no `toString`, a getter that throws), is left out of the table, and the console says how many were left out, once each time rows are given (at mount and in `setRows`); `getRows` returns the rows the table kept. In server mode such a row fails the page instead (see [Server mode](#server-mode)). Dates are timestamps in milliseconds or `Date`s (see [Dates](#dates)).
+Each row needs a unique `id`, a string or a number. Ids are compared as strings, so `7` and `"7"` are the same row. Rows that share an id (rows with no id share the id `undefined`) get a warning in the console, once each time rows are given (at mount and in `setRows`). A row that isn't an object, or whose `id` can't be turned into text (an object with no `toString`, a getter that throws), is left out of the table whenever the table indexes its rows (at mount, `setRows`, `refresh()` and after an action), and the console says how many were left out; `getRows` returns the rows the table kept, and a tab's count counts those. In server mode such a row fails the page instead (see [Server mode](#server-mode)). Dates are timestamps in milliseconds or `Date`s (see [Dates](#dates)).
 
 | Key | Type | What it does |
 | --- | --- | --- |
@@ -240,7 +240,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `unit` | `'ms' \| 'seconds'` | What a number in a date column counts: milliseconds (the default) or seconds since 1970. Optional. |
 | `align` | `'left' \| 'center' \| 'right'` | Where the value sits. Numbers and money default to the right. Optional. |
 | `width` | `number` | A starting width in pixels. Dragging the header's edge still changes it. Optional. |
-| `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Rows with nothing to sort by (no value, an empty string or list, NaN or an invalid `Date`) go last, whichever way the sort runs. Numbers (and `Date`s, by their time) sort before text when a column has both, and rows that sort the same fall to the next sort, then the newest first or the id. Optional. |
+| `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Rows with nothing to sort by (no value, an empty string or list, NaN or an invalid `Date`) go last, whichever way the sort runs. Numbers (and `Date`s, by their time) sort before text when a column has both, whichever way the sort runs, and rows that sort the same fall to the next sort, then the newest first or the id. Optional. |
 | `searchValue` | `(row) => string` | What the search box finds in this column (if it's in `search`), if not the value. Optional. |
 | `filterValue` | `(row) => string \| string[]` | What filters match, if not the value. With several, any of them can match. Optional. |
 | `exportValue` | `(row) => string \| number \| Date \| Value[] \| null \| undefined` | What goes in the CSV, if not the value, written as given: a hook's number is written as it is (return a `Date` to get an ISO date), text is guarded and a list joined with `; `; `null`, `undefined`, `NaN` or an infinite number gives an empty field. Optional. |
@@ -469,7 +469,7 @@ For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, a
 | `options` | `string[]` | Choices that open in a submenu, like who to assign to. Optional. |
 | `removes` | `boolean` | Takes the rows away, like Archive. Shown last in a row's menu, under a line. Optional. |
 | `apply` | `(rows: Row[], option?: string) => void \| Promise<void>` | Changes the rows (change them in place). It can return a promise: the table waits (marked busy), then redraws; if it fails, the table says "Couldn't finish …" and changes nothing. While it runs, the action buttons are off and a second click does nothing, so `apply` runs once. For `removes` it's optional, and the rows go once it's done. Optional. |
-| `done` | `(option?: string) => string` | The past tense for the confirmation, like "assigned to Team Beta". The message starts with the row's name or the number of rows. If it throws, the message is "Archive: done for …" (the `actionDone` label) and the console says so, once. |
+| `done` | `(option?: string) => string` | The past tense for the confirmation, like "assigned to Team Beta". The message starts with the row's name or the number of rows. If it throws, the message is "Archive: done for …" (the `actionDone` label) and the console says so, once. With one row and no name, the message starts with the count ("1 referral"). |
 | `disabled` | `(r: Row) => boolean` | Greyed out in a row's menu when it would do nothing. If it throws, the action stays on and the console says so, once. Optional. |
 
 A row's menu closes if its row goes (the app's `setRows`, a new page, or an action that takes it away), and an action never runs on no rows.

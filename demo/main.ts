@@ -6,7 +6,7 @@ import projects from './data/projects';
 import referrals from './data/referrals';
 import serverReferrals, { answer, server, through } from './data/server';
 import tasks from './data/tasks';
-import { mountReact } from './react-demo';
+import { mountReact, mountReactTable } from './react-demo';
 
 // Each tab's table is made when its tab is picked. load can return a promise too, like a fetch or a dynamic import;
 // with no count, the tab's number appears once its data has loaded
@@ -105,7 +105,7 @@ mountTable(document.getElementById('cells')!, projects());
 
 // Avatars and images
 const avatars = mountTable(document.getElementById('avatars')!, books());
-Object.assign((window as unknown as { demoTables: object }).demoTables, { avatars });
+Object.assign((window as unknown as { demoTables: object }).demoTables, { avatars, mountTableTabs, mountReactTable });
 
 // Settings: a locale for dates and numbers, a page size with choices, and some of the words changed
 mountTable(document.getElementById('settings')!, {

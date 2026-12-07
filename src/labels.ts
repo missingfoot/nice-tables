@@ -159,7 +159,7 @@ export type Labels = {
   /** When an action fails: "Couldn't finish Archive" */
   actionFailed: (label: string) => string;
   /** When an action's done hook throws: "Archive: done for 3 referrals" */
-  actionDone: (label: string, who: string) => string;
+  actionDone?: (label: string, who: string) => string;
 
   // Cells
   yes: string;

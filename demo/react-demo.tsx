@@ -2,7 +2,8 @@
 import { StrictMode, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DataTable, DataTableTabs } from '../src/react';
-import type { TableInstance, TableTab } from '../src/index';
+import { flushSync } from 'react-dom';
+import type { Row, TableConfig, TableInstance, TableTab } from '../src/index';
 import projects from './data/projects';
 import tasks from './data/tasks';
 
@@ -48,6 +49,13 @@ function App({ tabs }: { tabs: TableTab[] }) {
       <div data-react-tabs style={{ marginTop: 32 }}><DataTableTabs tabs={tabs} label="Data in the React table below" selected={1} /></div>
     </>
   );
+}
+
+// For tests: a DataTable with rows given as a prop. Gives a function that takes it away
+export function mountReactTable(el: HTMLElement, config: TableConfig, rows: Row[]) {
+  const root = createRoot(el);
+  flushSync(() => root.render(<DataTable config={config} rows={rows} />));
+  return () => root.unmount();
 }
 
 export function mountReact(el: HTMLElement, tabs: TableTab[]) {

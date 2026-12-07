@@ -7,8 +7,8 @@
 - A value with no `toString` (`Object.create(null)`) or a revoked Proxy in a search column no longer stops the table mounting: turning app values into text never throws (#1).
 - `searchValue`, `filterValue`, `sortValue` and `format` hooks are guarded like renderers: one that throws gives nothing (a `sortValue` that throws sorts the row last) and the console says so once (#2).
 - A row whose getter throws no longer breaks drawing: every read of a row's value (drawing, search, filters, sort, export, the date check, row titles) is guarded, counts as nothing and is logged once (#3).
-- Other values that used to stop the table no longer do: a list whose items or length can't be read, an action's `disabled` hook that throws (the action stays enabled), an action's `done` hook that throws (a plain message, the new `actionDone` label, instead), and a title that can't be read when an action runs.
-- Rows that sort the same (two equal `Date`s from a `sortValue`, say) now always fall to the tie-break, in both directions, and keys of different kinds (`9`, `'9'`, `'a'`) sort the same whatever order the rows came in, with numbers before text. NaN and invalid `Date`s sort last.
+- Other values that used to stop the table no longer do: a list whose items or length can't be read, an action's `disabled` hook that throws (the action stays enabled), an action's `done` hook that throws (a plain message instead, from the new optional `actionDone` label, so existing full sets of `Labels` still compile), and a title that can't be read when an action runs.
+- Rows that sort the same (two equal `Date`s from a `sortValue`, say) now always fall to the tie-break, in both directions, and keys of different kinds (`9`, `'9'`, `'a'`) sort the same whatever order the rows came in, with numbers before text in both directions. NaN and invalid `Date`s sort last.
 - Every value that worked in 0.2.0 sorts, filters, searches and exports as before. A value whose comparison or conversion throws sorts last.
 - A `type: 'date'` column's search and "contains" filters find text as it is and nothing else, so `true`, lists and dayjs objects (which the cell shows as a dash) aren't found (#4). `config.date`'s column without `type: 'date'` keeps 0.2.0's search text.
 - The date check only looks for milliseconds in columns of seconds, so it stops early elsewhere (#5).
@@ -20,10 +20,12 @@ Beyond the crashes above, these are the only results that differ from 0.2.0:
 
 - #4's date-column search, above.
 - `tone` and `rank` only match their own keys, so a value such as `constructor`, `toString` or `__proto__` gets the grey tone and sorts after the ranked values, and a column keyed `valueOf` isn't taken as ranked, instead of picking up a built-in property.
-- Rows that aren't objects, or whose `id` can't be turned into text (`null`, an id getter that throws, an `Object.create(null)` id), are left out of the table with a console warning, where 0.2.0 stopped. `getRows` returns the rows kept. In server mode such a row still fails the page, as in 0.2.0.
+- Rows that aren't objects, or whose `id` can't be turned into text (`null`, an id getter that throws, an `Object.create(null)` id), are left out of the table with a console warning, where 0.2.0 stopped. This happens whenever the rows are indexed (mount, `setRows`, `refresh()`, after an action), so a row that goes bad in place is left out too. `getRows` and a tab's count give the rows kept. In server mode such a row still fails the page, as in 0.2.0.
+- Rows that share an id (or have none) get a console warning, once each time rows are given. Nothing else about them changes.
 - A list with an item that can't be turned into text exports its other items (`urgent; ` where 0.2.0 wrote an empty field), and is found by them in the search.
 - A sort key, or an id in the tie-break, that mixes numbers and text: numbers now come before text. 0.2.0 compared each pair as `<` does (`'8'` before `9`, but `'a'` neither before nor after it), so the order could depend on the order the rows came in.
-- A missing title (`null` or `undefined`) shows as an empty name, where 0.2.0 showed "undefined", in the cell, the labels and the initials.
+- A missing title (`null` or `undefined`) shows as an empty name, where 0.2.0 showed "undefined", in the cell, the labels and the initials. An action on one such row says the count ("1 referral archived").
+- A `type: 'date'` column with a `render` of its own keeps 0.2.0's search text for values that aren't dates, like `config.date`'s column without `type: 'date'`.
 
 ## 0.2.0
 

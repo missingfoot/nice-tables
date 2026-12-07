@@ -947,7 +947,7 @@ async function until(fn, ms = 3000) {
         const by = (key, dir = 1) => { t.setState({ sort: [{ key, dir }] }); return names().join(); };
         out.mounted = names().length;
         // R1's tags cell: one tag can't be turned into text, so the cell shows a dash (and says so once), as in 0.2.0
-        out.tagCell = [...el.querySelector('[data-dt-body] [data-dt-row="1"]').closest('tr').querySelectorAll('td')].map((d) => d.textContent.trim()).includes('–');
+        out.tagCell = el.querySelector('[data-dt-body] [data-dt-row="1"]').closest('tr').querySelector('td:nth-child(7)').textContent.trim() === '–';
         out.wrap = by('wrap'); out.big = by('big'); out.when = by('when'); out.even = by('even'); out.status = by('status');
         out.tone = [...el.querySelectorAll('[data-dt-body] .dt-badge')].filter((b) => b.textContent === 'constructor').map((b) => b.dataset.tone).join();
         t.setState({ sort: [{ key: 'n', dir: 1 }], filters: { odd: { op: 'has', text: 'b' } } }); out.oddFilter = names().length;
@@ -1106,6 +1106,99 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error, got.error);
     expect(got.out.soon === '1' && got.out.tbc === '3' && got.out.iso === '2', JSON.stringify(got.out));
+  });
+  await check('a date column with a render of its own keeps 0.2.0\'s search text for objects', async () => {
+    const got = await small('Rendered dates', `() => [{ id: 1, name: 'A', on: { toString: () => 'week of 2025-03' } }, { id: 2, name: 'B', on: Date.UTC(2024, 0, 2) }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'on', label: 'On', type: 'date', render: (v) => String(v) }], search: ['name', 'on'] }`, `
+      t.setState({ search: '2025-03' }); return ids();
+    `);
+    expect(!got.error && got.out === '1', `found ${got.out} ${got.error ?? ''}`);
+  });
+  await check('an action on one row with no name says the count instead', async () => {
+    const got = await small('Nameless', `() => [{ id: 1, name: null }, { id: 2, name: 'B' }]`,
+      `{ actions: [{ id: 'go', label: 'Go', icon: 'check', apply: () => {}, done: () => 'gone' }] }`, `
+      el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+      document.querySelector('[data-dt-menu] [data-dt-do="go"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      return el.querySelector('[data-dt-toast]').textContent;
+    `);
+    expect(!got.error && got.out === '1 row gone', `toast "${got.out}" ${got.error ?? ''}`);
+  });
+  await check('refresh() after a row went bad in place leaves it out, with one warning; duplicate ids warn once per load', async () => {
+    const before = errors.length;
+    const got = await small('In place', `() => [{ id: 1, name: 'A' }, { id: 2, name: 'B' }, { id: 3, name: 'C' }]`, '{}', `
+      t.getRows()[0] = null;
+      t.refresh(); t.refresh();
+      const out = { after: ids(), kept: t.getRows().length };
+      t.setRows([{ id: 1, name: 'A' }, { id: 1, name: 'A2' }, { name: 'X' }, { name: 'Y' }]);
+      t.refresh();
+      out.dupIds = ids();
+      t.setRows([{ id: 5, name: 'E' }, { name: 'X' }, { name: 'Y' }]);
+      return out;
+    `);
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    const w = got.logged.warn;
+    const bad = [!(got.out.after === '2,3' && got.out.kept === 2) && JSON.stringify(got.out),
+      w.filter((x) => x.includes('left out 1 row')).length !== 1 && 'left-out warnings',
+      w.filter((x) => x.includes('rows share the id "1"; ids must be unique')).length !== 1 && 'duplicate warnings',
+      w.filter((x) => x.includes('rows share the id "undefined"')).length !== 1 && 'missing ids'].filter(Boolean);
+    expect(!bad.length, `${bad.join('; ')}: ${w.join(' | ')}`);
+  });
+  await check('a date getter that always throws: one warning, and the check doesn\'t look again', async () => {
+    const got = await small('Throwing dates', `() => Array.from({ length: 50 }, (_, i) => { const r = { id: i + 1, name: 'R' + (i + 1) }; Object.defineProperty(r, 'at', { enumerable: true, get() { window.__reads = (window.__reads || 0) + 1; throw new Error('at'); } }); return r; })`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', type: 'date' }], pageSize: 1 }`, `
+      try {
+        const mount = window.__reads;
+        t.refresh(); t.refresh(); t.refresh();
+        return { mount, later: window.__reads - mount };
+      } finally { delete window.__reads; }
+    `);
+    expect(!got.error, got.error);
+    expect(got.out.mount <= 3 && got.out.later <= 6, `reads: ${JSON.stringify(got.out)}`);
+    expect(got.logged.warn.filter((x) => x.includes('column "at" has values that aren\'t dates')).length === 1, got.logged.warn.join(' | '));
+  });
+  await check('numbers stay above text in both directions', async () => {
+    const got = await small('Kinds', `() => [{ id: 1, name: 'A', m: 'a' }, { id: 2, name: 'B', m: 9 }, { id: 3, name: 'C', m: '9' }, { id: 4, name: 'D', m: 'a' }, { id: 5, name: 'E', m: 10 }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'm', label: 'M' }] }`, `
+      const by = (dir) => { t.setState({ sort: [{ key: 'm', dir }] }); return ids(); };
+      return { up: by(1), down: by(-1) };
+    `);
+    expect(!got.error && got.out.up === '2,5,3,1,4' && got.out.down === '5,2,1,4,3', JSON.stringify(got.out));
+  });
+  await check('a dots filter with the option "constructor" gets the grey dot', async () => {
+    const got = await small('Dots', `() => [{ id: 1, name: 'A', s: 'constructor' }, { id: 2, name: 'B', s: 'High' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 's', label: 'S', type: 'badge' }], filters: [{ key: 's', label: 'S', options: ['constructor', 'High'], dots: true }], tone: { High: 'red' } }`, `
+      el.querySelector('[data-dt-open="filters"]').click();
+      document.querySelector('[data-dt-menu] [data-dt-cat="s"]')?.click();
+      return [...document.querySelectorAll('[data-dt-menu] [data-dt-toggle="s"]')].map((b) => b.dataset.value + '=' + b.querySelector('.dt-dot')?.dataset.tone).join();
+    `);
+    expect(!got.error && got.out === 'constructor=grey,High=red', `dots: ${got.out} ${got.error ?? ''}`);
+  });
+  await check('React: rows with one left out warn once at mount; tabs count the rows a table keeps', async () => {
+    const got = await page.evaluate(async () => {
+      const warns = [];
+      const was = console.warn;
+      console.warn = (...a) => warns.push(String(a[0]));
+      const el = document.createElement('div'), tabsEl = document.createElement('div');
+      document.body.append(el, tabsEl);
+      let unmount, tabs;
+      try {
+        const rows = [{ id: 1, name: 'A' }, null, { id: 2, name: 'B' }];
+        const config = { name: 'React rows', noun: ['row', 'rows'], title: 'name', columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {} };
+        unmount = window.demoTables.mountReactTable(el, config, rows);
+        await new Promise((d) => setTimeout(d, 50));
+        const react = { warns: warns.filter((w) => w.includes('left out')).length, shown: el.querySelectorAll('[data-dt-body] [data-dt-row]').length };
+        tabs = window.demoTables.mountTableTabs(tabsEl, { tabs: [{ ...config, rows }, { ...config, name: 'Other', rows: [{ id: 1, name: 'A' }] }] });
+        await new Promise((d) => setTimeout(d, 50));
+        const counts = [...tabsEl.querySelectorAll('.dt-ftab-count')].map((n) => n.textContent).join();
+        return { react, counts };
+      } finally {
+        console.warn = was;
+        try { unmount?.(); tabs?.(); } finally { el.remove(); tabsEl.remove(); }
+      }
+    });
+    const bad = [!(got.react.warns === 1 && got.react.shown === 2) && `React: ${JSON.stringify(got.react)}`, got.counts !== '2,1' && `tab counts: ${got.counts}`].filter(Boolean);
+    expect(!bad.length, bad.join('; '));
   });
   await check('a contains filter on a column whose format throws, lists and objects in a date column, and the early stop for bad dates', async () => {
     const before = errors.length;

@@ -112,7 +112,8 @@ export const DataTable = forwardRef<TableInstance, DataTableProps>(function Data
 
   // New rows go in without starting afresh
   useEffect(() => {
-    if (rows && table.current && rows !== table.current.getRows()) table.current.setRows(rows);
+    // Compared with the rows last given, not getRows(): the table may keep a list of its own (rows it left out)
+    if (rows && table.current && rows !== firstRows.current) table.current.setRows(rows);
     firstRows.current = rows;
   }, [rows]);
 
