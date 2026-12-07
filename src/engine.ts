@@ -291,7 +291,7 @@ export const icon = {
  *  or turned into text */
 function idOf(r: unknown): { id: unknown; key: string } | null {
   try {
-    if (r === null || (typeof r !== 'object' && typeof r !== 'function')) return null;
+    if (r === null || typeof r !== 'object') return null;   // objects only, as in server mode
     const id = (r as Row).id;
     return { id, key: String(id) };
   } catch { return null; }
@@ -299,15 +299,18 @@ function idOf(r: unknown): { id: unknown; key: string } | null {
 /** A row's key: its id as text, or null when the row isn't an object or its id can't be turned into text */
 export function rowKey(r: unknown): string | null { return idOf(r)?.key ?? null; }
 
-/** How long a list of rows is, or null if it isn't an array (or its length can't be read): the one rule for rows */
-function lengthOf(list: unknown): number | null {
-  try { return Array.isArray(list) ? list.length : null; } catch { return null; }
+/** How long a list of rows is: the one rule for rows. 'not an array' for anything else (text, an array-like object),
+ *  'unreadable' for an array whose length can't be read (a Proxy that throws) */
+function lengthOf(list: unknown): number | 'not an array' | 'unreadable' {
+  try { if (!Array.isArray(list)) return 'not an array'; } catch { return 'unreadable'; }   // a revoked Proxy
+  try { const n = list.length; return typeof n === 'number' && n >= 0 ? n : 'unreadable'; } catch { return 'unreadable'; }
 }
+const sizeOf = (list: unknown) => { const n = lengthOf(list); return typeof n === 'number' ? n : 0; };
 
 /** How many of these rows a table shows: those with a key (see rowKey). Nothing is copied */
 export function countRows(list: Row[]): number {
   let n = 0;
-  const len = lengthOf(list) ?? 0;
+  const len = sizeOf(list);
   for (let i = 0; i < len; i++) { let r: unknown; try { r = list[i]; } catch { continue; } if (rowKey(r) !== null) n++; }
   return n;
 }
@@ -354,10 +357,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // per column
   const threw = new Set<string>();
   // what can be a function, so the label is only made when something throws
-  const guard = <T,>(label: string | (() => string), fn: () => T, fallback: T, instead = 'a dash'): T => {
+  // instead: what happens in its place, as a whole phrase ('showing a dash', 'sorting it last')
+  const guard = <T,>(label: string | (() => string), fn: () => T, fallback: T, instead = 'showing a dash'): T => {
     try { return fn(); } catch (err) {
       const what = typeof label === 'function' ? label() : label;
-      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; ${/^giving /.test(instead) ? instead : `showing ${instead}`} instead (said once)`, err); }
+      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; ${instead} instead (said once)`, err); }
       return fallback;
     }
   };
@@ -366,7 +370,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Every read of an app's value goes through here (the screen, search, filters, sort, export and the date check): a
   // row whose getter throws (a class, a Proxy) reads as nothing, and the console says so, once per column
   const read = <T = undefined,>(r: Row, key: string, instead?: T): Value | T => {
-    try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, instead as T, 'nothing'); }
+    try { return r[key]; } catch (err) { return guard(`reading "${key}" from a row`, () => { throw err; }, instead as T, 'treating it as empty'); }
   };
   // What read gives for a value that threw, where that matters (the date check)
   const unreadable = Symbol('unreadable');
@@ -435,12 +439,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let warnedTwice = false;
   let warnedNoId = false;
   let warnedNotList = false;
-  // keys: a server page's keys, worked out when its answer was checked, so a row is never read differently here
-  // Server mode: the keys of the page on show, as its answer was checked. After an action (before the page comes again)
-  // a row keeps its key while its id is still a string or finite number, and isn't drawn once it isn't
-  let pageKeys: string[] = [];
+  // keys: a server page's keys, worked out when its answer was checked, so a row is never read differently here.
+  // Server mode after an action (before the page comes again): a row keeps the key it had, found by the row itself,
+  // while its id is still a string or finite number; a row that wasn't there before, or whose id no longer passes, isn't
+  // drawn until then
+  let warnedLength = false;
   const reindex = (keys?: string[]) => {
-    if (keys) pageKeys = keys;
+    const before = keyFor;
     keyFor = new Map();
     byKey = new Map();
     live = [];
@@ -448,15 +453,16 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     let noId = 0;
     let twice: string | undefined;
     const length = lengthOf(rows);
-    if (length === null && !warnedNotList) { warnedNotList = true; console.warn('nice-tables: rows must be an array (see README: Rows)'); }
-    for (let i = 0, n = length ?? 0; i < n; i++) {
+    if (length === 'not an array' && !warnedNotList) { warnedNotList = true; console.warn('nice-tables: rows must be an array (see README: Rows)'); }
+    if (length === 'unreadable' && !warnedLength) { warnedLength = true; console.warn("nice-tables: rows' length couldn't be read (see README: Rows)"); }
+    for (let i = 0, n = typeof length === 'number' ? length : 0; i < n; i++) {
       let r: Row | undefined;
       try { r = rows[i]; } catch { left++; continue; }
       let k: string | null;
       if (keys) k = keys[i];   // a server page as its answer was checked: its ids aren't read again
       else if (source) {
         const got = idOf(r), id = got?.id;
-        k = got && (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) ? pageKeys[i] ?? got.key : null;
+        k = got && (typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))) ? before.get(r!) ?? null : null;
         if (k === null) continue;   // until the page comes again
       } else {
         const got = idOf(r);
@@ -614,7 +620,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const img = e.target as HTMLElement;
     if (!img.matches?.('img[data-dt-avatar]')) return;
     const r = byKey.get(img.dataset.dtAvatar!);
-    if (r) img.outerHTML = guard('the avatar initials hook', () => initialsHtml(r), '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>', 'a blank avatar');
+    if (r) img.outerHTML = guard('the avatar initials hook', () => initialsHtml(r), '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>', 'showing a blank avatar');
   }, { capture: true, signal });
 
   let state = fresh();
@@ -672,7 +678,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     try { t = tone !== null && typeof tone === 'object' ? (tone as Record<string, unknown>)[v] : undefined; } catch { t = undefined; }
     return typeof t === 'string' ? t : 'grey';
   };
-  const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
+  const badge = (v: string) => `<span class="dt-badge" data-tone="${esc(toneOf(v))}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
   const initialsHtml = (r: Row) => {
@@ -688,8 +694,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const avatar = (r: Row) => {
     if (!av.on) return '';
     const blank = '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>';
-    const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, av.fallback === 'none' ? 'a blank avatar' : 'initials');
-    if (!url) return guard('the avatar initials hook', () => initialsHtml(r), blank, 'a blank avatar');
+    const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, av.fallback === 'none' ? 'showing a blank avatar' : 'showing initials');
+    if (!url) return guard('the avatar initials hook', () => initialsHtml(r), blank, 'showing a blank avatar');
     return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r) ?? '')}" />` : initialsHtml(r);
   };
   const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r) ?? '')}" aria-label="${esc(L.select(nameOf(r)))}"${isPicked(r) ? ' checked' : ''}${isGone(r) ? ' disabled' : ''} />`;
@@ -733,7 +739,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return fn;
   };
   // The app's searchValue, filterValue, sortValue and format hooks, guarded like renderers
-  const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(() => `the ${name} hook for column "${c.key}"`, fn, fallback, 'nothing');
+  const insteadOf: Record<string, string> = { sortValue: 'sorting the row last', filterValue: 'matching nothing', searchValue: 'finding nothing', format: 'showing nothing' };
+  const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(() => `the ${name} hook for column "${c.key}"`, fn, fallback, insteadOf[name] ?? 'giving nothing');
   const dashHtml = '<span class="dt-dim">–</span>';
   const show = (c: Column, r: Row) => {
     const v = read(r, c.key);
@@ -746,10 +753,16 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const card = (r: Row) => {
     const cx = ctxFor(colOf(title), 'card');
     const sel = isPicked(r) ? ' is-selected' : '';
-    const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
-    if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
+    const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'showing nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
+    if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'showing a dash')}</div>${rowButton(r)}</li>`;
     // All of it in the guard, so a result that can't be drawn (no toString, a revoked Proxy) shows nothing
-    const badges = hook('badges', () => { const b = config.card.badges?.(r, cx) ?? []; return Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(textOfValue(x)))).join('') : put(b); }, '');
+    // A Node goes in as it is; anything else is text, escaped. A list gives a badge per item; a single value (a string,
+    // say) is one badge, or none if it has no text
+    const one = (x: unknown) => (isNode(x) ? put(x) : badge(textOfValue(x)));
+    const badges = hook('badges', () => {
+      const b: unknown = config.card.badges?.(r, cx) ?? [];
+      return Array.isArray(b) ? b.map(one).join('') : isNode(b) || textOfValue(b) !== '' ? one(b) : '';
+    }, '');
     const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateAt(read(r, dateKey), dateKey)) ? esc(shownDate(dateAt(read(r, dateKey), dateKey), dateKey)) : '';
     return `
       <li${sel ? ` class="${sel.trim()}"` : ''}>
@@ -917,9 +930,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     if (!sortCache.keys().next().value?.startsWith(`${dataVersion}|`)) sortCache = new Map();
     // Each sort level breaks the ties of the one before; then the newest first (or by id)
     const levels = state.sort.map(({ key, dir }) => {
-      // Only a plain object is a rank (so a column keyed 'valueOf' isn't ranked by a built-in)
+      // A column's rank map: an object (typeof 'object', inherited keys and Proxies included) found under the column's
+      // key, but never under '__proto__', 'constructor' or 'prototype', which find built-ins
       let rank: Record<string, number> | undefined;
-      try { const all = config.rank, x = all !== null && typeof all === 'object' ? all[key] : undefined; rank = x !== null && typeof x === 'object' ? x : undefined; } catch { rank = undefined; }
+      try {
+        const all = config.rank, x = all !== null && typeof all === 'object' && !['__proto__', 'constructor', 'prototype'].includes(key) ? all[key] : undefined;
+        rank = x !== null && typeof x === 'object' ? x : undefined;
+      } catch { rank = undefined; }
       const col = colOf(key);
       // A sortValue that throws is nothing to sort by: the row goes last. Whatever it gives is used as in 0.2.0
       const failed = {};
@@ -1053,7 +1070,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       const lvl = state.sort[at];
       const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="${esc(L.selectAllOnPage)}"${onPage && onPage === pickable.length ? ' checked' : ''} />` : '';
       const arrow = lvl ? `${lvl.dir === 1 ? icon.up : icon.down}${state.sort.length > 1 ? `<span class="dt-sort-n">${at + 1}</span>` : ''}` : '';
-      return `<th scope="col"${cellAttr(c)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
+      return `<th scope="col"${cellAttr(c)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${esc(c.key)}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${esc(c.key)}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${esc(c.key)}" aria-hidden="true"></span></th>`;
     }).join('')}<th class="dt-actions">${changedParts().length ? `<button type="button" class="dt-more dt-reset" data-dt-reset-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.resetSortAndColumns)}">${icon.undo}</button>` : `<span class="dt-visually-hidden">${esc(L.actions)}</span>`}</th></tr>`;
     // The header only changes with sorting, columns or selection, not as you type: leave it alone when it's the same
     if (headHtml !== lastHead) { head.innerHTML = headHtml; lastHead = headHtml; }
@@ -1099,8 +1116,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     chips.hidden = active.length === 0;
     chips.innerHTML = active.map((f) => `
       <span class="dt-chip">
-        <button type="button" class="dt-chip-main" data-dt-chip="${f.key}" aria-haspopup="true" aria-expanded="false"><span class="dt-chip-label">${f.label}</span><span class="dt-chip-value">${esc(f.value)}</span></button>
-        <button type="button" class="dt-chip-x" data-dt-unfilter="${f.key}" aria-label="${esc(L.removeFilter(f.label))}">${icon.x}</button>
+        <button type="button" class="dt-chip-main" data-dt-chip="${esc(f.key)}" aria-haspopup="true" aria-expanded="false"><span class="dt-chip-label">${f.label}</span><span class="dt-chip-value">${esc(f.value)}</span></button>
+        <button type="button" class="dt-chip-x" data-dt-unfilter="${esc(f.key)}" aria-label="${esc(L.removeFilter(f.label))}">${icon.x}</button>
       </span>`).join('') + (active.length ? `<button type="button" class="dt-chip-clear" data-dt-clear>${esc(L.clearAll)}</button>` : '');
 
     // Bulk actions: the count and Clear on top, the actions below, when anything is selected
@@ -1114,7 +1131,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         </span>
       </div>
       <div class="dt-bulk-actions">
-        ${actionDefs.map((a) => `<button type="button" class="dt-bulk-btn" data-dt-bulk-do="${a.id}"${a.options ? ' aria-haspopup="true" aria-expanded="false"' : ''}${busy ? ' disabled' : ''}>${icon[a.icon]}${a.label}</button>`).join('')}
+        ${actionDefs.map((a) => `<button type="button" class="dt-bulk-btn" data-dt-bulk-do="${esc(a.id)}"${a.options ? ' aria-haspopup="true" aria-expanded="false"' : ''}${busy ? ' disabled' : ''}>${icon[a.icon]}${a.label}</button>`).join('')}
       </div>` : '';
 
     // Saved views: Add view only appears once the table differs from the current view, since there's nothing new to save until then
@@ -1152,7 +1169,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // Never on no rows: the ones it was for have gone (taken away, or no longer on the page)
     if (!picked.length) return;
     // One row by its name; one with no name, or several, by the count
-    const who = (picked.length === 1 && nameOf(picked[0])) || guard('the count label', () => `${many(picked.length)}`, String(picked.length), 'the number');
+    const who = (picked.length === 1 && nameOf(picked[0])) || guard('the count label', () => `${many(picked.length)}`, String(picked.length), 'giving the number');
     if (a.apply) {
       busy = true;
       showBusy();
@@ -1188,7 +1205,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         // left behind: it was never shown
         const removed = new Set(ids);
         const kept: Row[] = [];
-        for (let i = 0, n = lengthOf(rows) ?? 0; i < n; i++) {
+        for (let i = 0, n = sizeOf(rows); i < n; i++) {
           let r: Row;
           try { if (!(i in rows)) continue; r = rows[i]; } catch { continue; }
           const k = keyOf(r) ?? rowKey(r);
@@ -1201,9 +1218,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // A done hook that throws: a plain message instead (the actionDone label, else the default one, else the count), and the
     // table carries on whatever happens to the message
     try {
-      const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'a plain message')
-        ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, null, 'the default message')
-        ?? guard('the default actionDone message', () => `${defaultLabels.actionDone!(a.label, who)}`, who, 'the count');
+      const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'using a plain message')
+        ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, null, 'using the default message')
+        ?? guard('the default actionDone message', () => `${defaultLabels.actionDone!(a.label, who)}`, who, 'using the count');
       say(said);
     } finally {
       if (source && (a.apply || a.removes)) load(true);
@@ -1398,12 +1415,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // The menus' contents
   const optionRow = (f: Filter, o: string) => {
     const on = condOf(f.key).values.includes(o);
-    return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-toggle="${f.key}" data-value="${esc(o)}" aria-pressed="${on}">
-      ${f.dots ? `<span class="dt-dot" data-tone="${toneOf(o)}"></span>` : ''}<span>${esc(o)}</span>${on ? icon.check : ''}</button>`;
+    return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-toggle="${esc(f.key)}" data-value="${esc(o)}" aria-pressed="${on}">
+      ${f.dots ? `<span class="dt-dot" data-tone="${esc(toneOf(o))}"></span>` : ''}<span>${esc(o)}</span>${on ? icon.check : ''}</button>`;
   };
   const back = (label: string) => `<button type="button" class="dt-opt dt-back" data-dt-back>${icon.left}<span>${label}</span></button>`;
-  const removeRow = (key: string) => `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-unfilter="${key}">${icon.x}<span>${esc(L.removeThisFilter)}</span></button>`;
-  const searchBox = (attr: string, label: string, q: string) => `<div class="dt-menu-search"><input type="search" placeholder="${label}" aria-label="${label}" ${attr} value="${esc(q)}" autocomplete="off" />${clearX}</div>`;
+  const removeRow = (key: string) => `<div class="dt-menu-rule"></div><button type="button" class="dt-opt" data-dt-unfilter="${esc(key)}">${icon.x}<span>${esc(L.removeThisFilter)}</span></button>`;
+  const searchBox = (attr: string, label: string, q: string) => `<div class="dt-menu-search"><input type="search" placeholder="${esc(label)}" aria-label="${esc(label)}" ${attr} value="${esc(q)}" autocomplete="off" />${clearX}</div>`;
 
   function filtersRoot(q = '') {
     const term = q.trim().toLowerCase();
@@ -1412,7 +1429,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const opts = term ? filterDefs.flatMap((f) => (optionsOf(f) ?? []).filter((o) => o.toLowerCase().includes(term)).map((o) => ({ f, o }))) : [];
     return `${searchBox('data-dt-filter-search', esc(L.searchFilters), q)}
       <div class="dt-menu-list" data-dt-filter-list>
-        ${cats.map((c) => `<button type="button" class="dt-opt" data-dt-cat="${c.key}"><span>${c.label}</span>${c.n ? `<span class="dt-count">${c.n}</span>` : ''}${icon.right}</button>`).join('')}
+        ${cats.map((c) => `<button type="button" class="dt-opt" data-dt-cat="${esc(c.key)}"><span>${c.label}</span>${c.n ? `<span class="dt-count">${c.n}</span>` : ''}${icon.right}</button>`).join('')}
         ${opts.length ? `<p class="dt-menu-heading">${esc(L.values)}</p>${opts.map(({ f, o }) => optionRow(f, o)).join('')}` : ''}
         ${!cats.length && !opts.length ? `<p class="dt-menu-none">${esc(L.noMatchingFilters)}</p>` : ''}
       </div>
@@ -1436,9 +1453,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const ops: Op[] = f ? ['is', 'not', 'has', 'lacks'] : ['has', 'lacks'];
     const picking = c.op === 'is' || c.op === 'not';
     return `${fromChip ? `<p class="dt-menu-heading">${esc(label)}</p>` : back(esc(label))}
-      <div class="dt-cond"><select data-dt-op="${key}" aria-label="${esc(L.condition(label))}">${ops.map((o) => `<option value="${o}"${o === c.op ? ' selected' : ''}>${opNames[o]}</option>`).join('')}</select></div>
+      <div class="dt-cond"><select data-dt-op="${esc(key)}" aria-label="${esc(L.condition(label))}">${ops.map((o) => `<option value="${o}"${o === c.op ? ' selected' : ''}>${opNames[o]}</option>`).join('')}</select></div>
       ${picking && f ? `${searchBox('data-dt-sub-search', esc(L.searchValues(f.label)), q)}${subList(f, q)}` : ''}
-      ${!picking ? `<div class="dt-menu-search"><input type="search" placeholder="${esc(L.typeText)}" aria-label="${esc(label)} ${opNames[c.op]}" data-dt-text="${key}" value="${esc(c.text)}" autocomplete="off" />${clearX}</div>` : ''}
+      ${!picking ? `<div class="dt-menu-search"><input type="search" placeholder="${esc(L.typeText)}" aria-label="${esc(label)} ${opNames[c.op]}" data-dt-text="${esc(key)}" value="${esc(c.text)}" autocomplete="off" />${clearX}</div>` : ''}
       ${isOn(state.filters[key]) ? removeRow(key) : ''}`;
   }
 
@@ -1482,7 +1499,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const on = !state.hidden.includes(c.key);
         return c.key === title
           ? `<button type="button" class="dt-opt" disabled><span>${c.label}</span><span class="dt-opt-note">${esc(L.alwaysShown)}</span></button>`
-          : `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-col="${c.key}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
+          : `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-col="${esc(c.key)}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
       }).join('')}</div>
       <div class="dt-menu-rule"></div>
       <p class="dt-menu-heading">${esc(L.density)}</p>
@@ -1504,7 +1521,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
           <button type="button" class="dt-sort-x" data-dt-sort-remove="${i}" aria-label="${esc(L.removeFromSortNamed(colOf(x.key).label))}"${state.sort.length === 1 ? ' disabled' : ''}>${icon.x}</button>
         </div>`).join('')}</div>
       ${rest.length ? `<div class="dt-menu-rule"></div><p class="dt-menu-heading">${esc(L.thenBy)}</p>
-      <div class="dt-menu-list">${rest.map((c) => `<button type="button" class="dt-opt" data-dt-sort-add="${c.key}">${icon.plus}<span>${c.label}</span></button>`).join('')}</div>` : ''}`;
+      <div class="dt-menu-list">${rest.map((c) => `<button type="button" class="dt-opt" data-dt-sort-add="${esc(c.key)}">${icon.plus}<span>${c.label}</span></button>`).join('')}</div>` : ''}`;
   }
 
   // A column's own menu, from ▾ in its header: sort, filter, move, freeze, width and hide
@@ -1542,7 +1559,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return `${back(esc(L.freezeColumns))}
       <div class="dt-menu-list">${columns.filter((c) => !state.hidden.includes(c.key)).map((c) => {
         const on = state.frozen.includes(c.key);
-        return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-freeze="${c.key}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
+        return `<button type="button" class="dt-opt${on ? ' is-on' : ''}" data-dt-freeze="${esc(c.key)}" aria-pressed="${on}"><span>${c.label}</span>${on ? icon.check : ''}</button>`;
       }).join('')}</div>`;
   }
 
@@ -1556,8 +1573,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function rowMenu(id: string) {
     const r = byId(id);
     // An action's disabled hook that throws leaves it enabled (and the console says so, once)
-    const off = (a: Action) => !!a.disabled && guard(`the disabled hook of action "${a.id}"`, () => !!a.disabled!(r), false, 'it enabled');
-    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${a.id}"${busy || off(a) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
+    const off = (a: Action) => !!a.disabled && guard(`the disabled hook of action "${a.id}"`, () => !!a.disabled!(r), false, 'leaving it enabled');
+    const item = (a: Action) => `<button type="button" class="dt-opt" data-dt-do="${esc(a.id)}"${busy || off(a) ? ' disabled' : ''}>${icon[a.icon]}<span>${a.label}</span>${a.options ? icon.right : ''}</button>`;
     const keep = actionDefs.filter((a) => !a.removes), go = actionDefs.filter((a) => a.removes);
     return `<p class="dt-menu-heading">${esc(nameOf(r))}</p>${keep.map(item).join('')}${go.length ? `<div class="dt-menu-rule"></div>${go.map(item).join('')}` : ''}`;
   }
@@ -1636,7 +1653,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       // throws, the column's value as usual (and the console says so, once)
       if (c.exportValue) {
         const failed = {};
-        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "the column's value");
+        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "using the column's value");
         if (x !== failed) return stored(x);
       }
       const v = read(r, c.key);
@@ -2261,10 +2278,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setRows(next: Row[]) {
       if (source) { load(true); render(); return; }
       rows = next;
-      warnedLeftOut = warnedTwice = warnedNoId = warnedNotList = false;
-      reindex();
-      // Keep the selection of rows that are still there, as their new objects
-      repoint();
+      warnedLeftOut = warnedTwice = warnedNoId = warnedNotList = warnedLength = false;
+      reindex();   // which keeps the selection of rows that are still there, as their new objects
       render();
     },
     getRows: () => rows,
@@ -2313,7 +2328,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     },
     refresh() {
       if (source) load(true);
-      else { reindex(); repoint(); }
+      else reindex();
       render();
     },
   });

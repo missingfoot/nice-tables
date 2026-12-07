@@ -249,7 +249,7 @@ export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatO
   return out;
 };
 /** A value as text, for search, filters, cells and export: a Date as its ISO date rather than its long String(), an
- *  invalid one as nothing; lists joined with `join`; nothing as '' */
+ *  invalid one as nothing; a list's items joined with `join` (a list inside it joined with spaces); nothing as '' */
 export const textOfValue = (v: unknown, join = ' '): string => {
   // Never throws: a value that can't be turned into text (an object with no toString, a revoked Proxy) is '', and in a
   // list only that item is
@@ -332,7 +332,7 @@ export const cells = {
     if (!url) return '';
     const h = options.size ?? 32;
     const w = Math.round(h * ratioOf(options.ratio));
-    return trust(`<img class="dt-img" src="${escape(url)}" alt="${escape(options.alt?.(r) ?? '')}" loading="lazy" decoding="async" width="${w}" height="${h}" data-shape="${options.shape ?? 'rounded'}" style="width:${w}px;height:${h}px;object-fit:${options.fit ?? 'cover'}" />`);
+    return trust(`<img class="dt-img" src="${escape(url)}" alt="${escape(options.alt?.(r) ?? '')}" loading="lazy" decoding="async" width="${w}" height="${h}" data-shape="${escape(options.shape ?? 'rounded')}" style="width:${w}px;height:${h}px;object-fit:${escape(options.fit ?? 'cover')}" />`);
   },
 
   /** A link. The value is the address unless `href` gives one, and the text unless `text` does */

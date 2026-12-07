@@ -794,7 +794,7 @@ async function until(fn, ms = 3000) {
       "\"'\t5\",5,-1.5,,2025-01-01,,hook 8,",
       "\"'\r-1\",6,q,,2025-01-01,,hook 9,"];
     want.forEach((w, i) => expect(got.lines[i] === w, `line ${i}: ${JSON.stringify(got.lines[i])}, not ${JSON.stringify(w)}`));
-    for (const k of ['x', 'd']) expect(got.errs.filter((e) => e.includes(`exportValue hook for column "${k}" threw; showing the column's value instead`)).length === 1, JSON.stringify(got.errs));
+    for (const k of ['x', 'd']) expect(got.errs.filter((e) => e.includes(`exportValue hook for column "${k}" threw; using the column's value instead`)).length === 1, JSON.stringify(got.errs));
   });
   await check('a dateFormat that throws (bad Intl options): the search, card corner and chip still work', async () => {
     const got = await page.evaluate(() => {
@@ -1489,6 +1489,72 @@ async function until(fn, ms = 3000) {
       }
     });
     expect(got === '3' && errors.length === before, `drawn ${got} | ${errors.slice(before).join(' | ')}`);
+  });
+  await check('server mode: rows keep their own keys when an action takes one out of the page (by the row, not its place)', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(async () => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const was = [console.error, console.warn];
+      console.error = () => {}; console.warn = () => {};
+      let t;
+      try {
+        const page1 = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
+        let asked = 0;
+        t = window.demoTables.mountTable(el, { name: 'Server splice', noun: ['row', 'rows'], title: 'name', layout: 'rows', searchDelay: 0,
+          source: () => (asked++ === 0 ? Promise.resolve({ rows: page1, total: 3 }) : new Promise(() => {})),
+          columns: [{ key: 'name', label: 'Name' }], search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], card: {},
+          actions: [{ id: 'drop', label: 'Drop', icon: 'check', apply: () => { page1.splice(0, 1); }, done: () => 'dropped' }] });
+        await new Promise((d) => setTimeout(d, 50));
+        el.querySelector('[data-dt-body] [data-dt-row="a"]').click();
+        el.querySelector('[data-dt-menu] [data-dt-do="drop"]').click();
+        await new Promise((d) => setTimeout(d, 50));
+        const rows = [...el.querySelectorAll('[data-dt-body] tr')].map((tr) => `${tr.querySelector('[data-dt-select]').dataset.dtSelect}:${tr.querySelector('.dt-name > span:last-child').textContent.trim()}:${tr.querySelector('[data-dt-select]').disabled}`);
+        el.querySelector('[data-dt-body] [data-dt-row="c"]').click();
+        const heading = el.querySelector('[data-dt-menu] .dt-menu-heading')?.textContent;
+        return { rows: rows.join(), heading };
+      } catch (e) { return { error: String(e) }; } finally {
+        [console.error, console.warn] = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(!got.error && errors.length === before, `error: ${got.error} | ${errors.slice(before).join(' | ')}`);
+    expect(got.rows === 'b:B:false,c:C:false' && got.heading === 'C', JSON.stringify(got));
+  });
+  await check('values from the app can\'t break out of the markup: a card badge string and a tone with quotes', async () => {
+    const got = await small('Escaping', `() => [{ id: 1, name: 'A', s: 'Hot' }]`,
+      `{ layout: 'cards', columns: [{ key: 'name', label: 'Name' }, { key: 's', label: 'S', type: 'badge' }], tone: { Hot: 'x" onmouseover="alert(1)' }, filters: [{ key: 's', label: 'S', options: ['Hot'], dots: true }],
+         card: { badges: () => '<img src=x onerror="window.__xss = 1">' } }`, `
+      const card = el.querySelector('[data-dt-list] li .dt-list-badges .dt-badge');
+      const out = { text: card?.textContent, img: !!el.querySelector('.dt-list-badges img'), xss: !!window.__xss };
+      // The filter's dot, drawn by the engine
+      el.querySelector('[data-dt-open="filters"]').click();
+      el.querySelector('[data-dt-menu] [data-dt-cat="s"]')?.click();
+      const b = el.querySelector('[data-dt-menu] [data-dt-toggle="s"] .dt-dot');
+      out.tone = b?.getAttribute('data-tone'); out.attr = !!el.querySelector('[onmouseover]');
+      return out;
+    `);
+    expect(!got.error, got.error);
+    const o = got.out;
+    expect(o.text === '<img src=x onerror="window.__xss = 1">' && !o.img && !o.xss && o.tone === 'x" onmouseover="alert(1)' && !o.attr, JSON.stringify(o));
+  });
+  await check('a column keyed __proto__ isn\'t ranked by Object.prototype; a function isn\'t a row; a sortValue that throws says so', async () => {
+    const got = await small('Odd keys', `() => ['b', 'c', 'a'].map((v, i) => { const r = { id: i + 1, name: 'R' + (i + 1) }; Object.defineProperty(r, '__proto__', { value: v, enumerable: true }); return r; }).concat([(() => { const f = () => {}; f.id = 9; return f; })()])`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: '__proto__', label: 'P' }, { key: 'boom', label: 'B', sortValue: () => { throw new Error('sort'); } }], rank: {} }`, `
+      t.setState({ sort: [{ key: '__proto__', dir: 1 }] }); const proto = ids();
+      t.setState({ sort: [{ key: 'boom', dir: 1 }] });
+      return proto;
+    `);
+    expect(!got.error && got.out === '3,1,2', `${got.out} ${got.error ?? ''}`);
+    expect(got.logged.warn.some((w) => w.includes('left out 1 row')), `a function row: ${got.logged.warn.join(' | ')}`);
+    expect(got.logged.error.some((e) => e.includes('the sortValue hook for column "boom" threw; sorting the row last instead')), got.logged.error.join(' | '));
+  });
+  await check('rows whose length can\'t be read say so', async () => {
+    const got = await small('Length', `() => [{ id: 1, name: 'A' }]`, '{}', `
+      t.setRows(new Proxy([{ id: 1, name: 'A' }], { get(o, p) { if (p === 'length') throw new Error('length'); return o[p]; } }));
+      return ids();
+    `);
+    expect(!got.error && got.out === '' && got.logged.warn.some((w) => w.includes("rows' length couldn't be read")), `${got.out} ${got.logged.warn.join(' | ')}`);
   });
   await check('a dots filter with the option "constructor" gets the grey dot', async () => {
     const got = await small('Dots', `() => [{ id: 1, name: 'A', s: 'constructor' }, { id: 2, name: 'B', s: 'High' }]`,
