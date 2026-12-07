@@ -61,17 +61,46 @@
     --dt-purple-bg: #2B2340; --dt-purple: #C8B8F0;
 }
 
-/* A small reset of its own, so the page's styles don't leak in: no margins or padding, borders inside the size, and
-   plain buttons. Zero specificity, so every rule below wins over it */
-:where(.dt, .dt-ftabs), :where(.dt, .dt-ftabs) :where(*, *::before, *::after) { box-sizing: border-box; }
-:where(.dt, .dt-ftabs) :where(*, *::before, *::after) { margin: 0; padding: 0; }
-:where(.dt, .dt-ftabs) :where(button) { border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
-/* Touch screens: iOS zooms into any field under 16px when it's tapped */
-@media (pointer: coarse) {
-    .dt input, .dt select { font-size: max(16px, 1em) !important; }
+/* How these styles hold up on any page, and stay easy to change.
+
+   A reset of its own, so the page's styles don't leak in. Pages often style bare elements (button, a, li, p, table,
+   input, svg, img, or * for everything), and any element selector beats a rule with no specificity at all. So the
+   reset has the specificity of one class (.dt or .dt-ftabs, with the elements inside :where()), which beats them.
+
+   Every rule after it is one class too, mostly: the root's class sits inside :where() and adds nothing, so
+   `:where(.dt) .dt-badge` counts the same as `.dt-badge`. Each wins over the reset by coming after it, and a rule of
+   yours with one class, like `.dt-badge { border-radius: 2px }`, wins over it by coming after this file. No.
+
+   Why not @layer: styles in a cascade layer lose to every style that isn't in one, whatever its specificity. In a
+   layer, a page's bare `button { background: hotpink }` would beat the table's own button styles, the opposite of
+   what this reset is for */
+.dt :where(*, *::before, *::after), .dt-ftabs :where(*, *::before, *::after) {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    line-height: inherit;
+    letter-spacing: inherit;
+    word-spacing: inherit;
+    text-transform: inherit;
 }
+.dt :where(button, input, select, textarea, a, ul, ol, li, p, h1, h2, h3, h4, h5, h6, table, th, td, label, form, fieldset, img, svg),
+.dt-ftabs :where(button, a, span, svg) {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    font: inherit;
+    color: inherit;
+    text-align: inherit;
+    text-decoration: none;
+    list-style: none;
+}
+.dt :where(th, td) { vertical-align: middle; }
+.dt :where(button, input, select, textarea), .dt-ftabs :where(button) { width: auto; height: auto; min-height: 0; }
+.dt :where(button), .dt-ftabs :where(button) { text-align: left; cursor: pointer; }
+.dt :where(img, svg), .dt-ftabs :where(svg) { display: inline; max-width: none; vertical-align: baseline; }
 /* For screen readers only */
-.dt-visually-hidden {
+:where(.dt) .dt-visually-hidden {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -86,6 +115,7 @@
 
 .dt {
     --dt-row: 44px;
+    box-sizing: border-box;
     position: relative;
     container-type: inline-size;
     /* A fixed height: filter chips or the selection bar take room from the rows, so the box never jumps */
@@ -95,14 +125,19 @@
     border: 1px solid var(--dt-border);
     border-radius: 12px;
     background: var(--dt-bg);
-    font-family: var(--dt-font);
-    font-size: 14px;
-    line-height: 1.4;
+    /* The type, set in full so none of the page's comes in */
+    font: 400 14px/1.4 var(--dt-font);
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-transform: none;
+    text-align: left;
+    text-indent: 0;
+    white-space: normal;
     color: var(--dt-text);
 }
 .dt[data-density="compact"] { --dt-row: 34px; }
 
-.dt svg {
+.dt :where(svg) {
     width: 16px;
     height: 16px;
     flex: none;
@@ -112,15 +147,14 @@
     stroke-linecap: round;
     stroke-linejoin: round;
 }
-.dt button { font: inherit; color: inherit; }
 
 /* The bar: search, then Filters and View */
-.dt-bar {
+:where(.dt) .dt-bar {
     display: flex;
     gap: 8px;
     padding: 12px;
 }
-.dt-search {
+:where(.dt) .dt-search {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -132,8 +166,8 @@
     border-radius: 8px;
     color: var(--dt-text-dim);
 }
-.dt-search:focus-within { outline: 2px solid var(--dt-text); outline-offset: -1px; }
-.dt-search input {
+:where(.dt) .dt-search:focus-within { outline: 2px solid var(--dt-text); outline-offset: -1px; }
+:where(.dt) .dt-search input {
     flex: 1;
     min-width: 0;
     border: 0;
@@ -142,8 +176,8 @@
     font: inherit;
     color: var(--dt-text);
 }
-.dt-search input::placeholder { color: var(--dt-text-dim); }
-.dt-btn {
+:where(.dt) .dt-search input::placeholder { color: var(--dt-text-dim); }
+:where(.dt) .dt-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -154,20 +188,20 @@
     background: var(--dt-bg);
     cursor: pointer;
 }
-.dt-btn:hover, .dt-btn[aria-expanded="true"] { background: var(--dt-hover); }
-.dt-btn-export { margin-left: auto; }
-.dt-btn .dt-btn-chevron { width: 14px; height: 14px; margin-left: -2px; color: var(--dt-text-dim); }
+:where(.dt) .dt-btn:hover, :where(.dt) .dt-btn[aria-expanded="true"] { background: var(--dt-hover); }
+:where(.dt) .dt-btn-export { margin-left: auto; }
+:where(.dt) .dt-btn .dt-btn-chevron { width: 14px; height: 14px; margin-left: -2px; color: var(--dt-text-dim); }
 
 /* Filter chips: label | values | remove, one rounded shape split into three */
-.dt-chips {
+:where(.dt) .dt-chips {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
     padding: 0 12px 12px;
 }
-.dt-chips[hidden] { display: none; }
-.dt-chip {
+:where(.dt) .dt-chips[hidden] { display: none; }
+:where(.dt) .dt-chip {
     display: inline-flex;
     max-width: 100%;
     border: 1px solid var(--dt-border);
@@ -175,7 +209,7 @@
     overflow: hidden;
     font-size: 13px;
 }
-.dt-chip-main {
+:where(.dt) .dt-chip-main {
     display: inline-flex;
     min-width: 0;
     padding: 0;
@@ -183,58 +217,57 @@
     background: none;
     cursor: pointer;
 }
-.dt-chip-label {
+:where(.dt) .dt-chip-label {
     padding: 4px 8px 4px 10px;
     background: var(--dt-hover);
     color: var(--dt-text-dim);
     white-space: nowrap;
 }
-.dt-chip-value {
+:where(.dt) .dt-chip-value {
     padding: 4px 8px;
     border-left: 1px solid var(--dt-border);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.dt-chip-main:hover .dt-chip-value, .dt-chip-main[aria-expanded="true"] .dt-chip-value { background: var(--dt-hover); }
-.dt-chip-x {
+:where(.dt) .dt-chip-main:hover .dt-chip-value, :where(.dt) .dt-chip-main[aria-expanded="true"] .dt-chip-value { background: var(--dt-hover); }
+:where(.dt) .dt-chip-x {
     display: inline-flex;
     align-items: center;
     padding: 0 8px 0 6px;
     border: 0;
     border-left: 1px solid var(--dt-border);
     background: none;
-    color: var(--dt-text-dim);
+    color: var(--dt-text);
     cursor: pointer;
 }
-.dt-chip-x svg { width: 12px; height: 12px; }
-.dt-chip-x:hover { background: var(--dt-hover); color: var(--dt-text); }
-.dt-chip-clear {
+:where(.dt) .dt-chip-x svg { width: 12px; height: 12px; }
+:where(.dt) .dt-chip-x:hover { background: var(--dt-hover); color: var(--dt-text); }
+:where(.dt) .dt-chip-clear {
     padding: 4px 8px;
     border: 0;
     background: none;
-    font-size: 13px;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-chip-clear:hover { color: var(--dt-text) !important; text-decoration: underline; }
+:where(.dt) .dt-chip-clear:hover { color: var(--dt-text); text-decoration: underline; }
 
 /* The table: scrolls sideways inside the box, the first column can stay frozen */
-.dt-scroll {
+:where(.dt) .dt-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;   /* the header sticks while the rows scroll under it */
     overscroll-behavior: contain;
     border-top: 1px solid var(--dt-border);
 }
-.dt-table {
+:where(.dt) .dt-table {
     width: max-content;
     min-width: 100%;
     margin: 0;
     border-collapse: separate;
     border-spacing: 0;
 }
-.dt-table th, .dt-table td {
+:where(.dt) .dt-table th, :where(.dt) .dt-table td {
     height: var(--dt-row);
     padding: 0 16px 0 12px;
     border-bottom: 1px solid var(--dt-border);
@@ -242,7 +275,7 @@
     white-space: nowrap;
     background: var(--dt-bg);
 }
-.dt-table th {
+:where(.dt) .dt-table th {
     position: sticky;
     top: 0;
     z-index: 2;
@@ -253,7 +286,7 @@
     font-size: 13px;
     color: var(--dt-text-dim);
 }
-.dt-table th button {
+:where(.dt) .dt-table th [data-dt-sort] {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -263,21 +296,21 @@
     color: inherit;
     cursor: pointer;
 }
-.dt-table th[aria-sort="ascending"], .dt-table th[aria-sort="descending"] { color: var(--dt-text); }
-.dt-table th button:hover { color: var(--dt-text); }
-.dt-table th svg { width: 13px; height: 13px; }
-.dt-table tbody tr:last-child td { border-bottom: 0; }
-.dt-table tbody tr:hover td { background: var(--dt-hover); }
+:where(.dt) .dt-table th[aria-sort="ascending"], :where(.dt) .dt-table th[aria-sort="descending"] { color: var(--dt-text); }
+:where(.dt) .dt-table th [data-dt-sort]:hover { color: var(--dt-text); }
+:where(.dt) .dt-table th svg { width: 13px; height: 13px; }
+:where(.dt) .dt-table tbody tr:last-child td { border-bottom: 0; }
+:where(.dt) .dt-table tbody tr:hover td { background: var(--dt-hover); }
 /* Frozen columns (set by the script, with each one's left offset): they stay put while the rest scrolls sideways.
    The last one has a line on its right, where the scrolling columns slide under it */
-.dt-table td.is-frozen { position: sticky; z-index: 1; }
-.dt-table th.is-frozen { z-index: 3; }
-.dt-table td.is-frozen-last { box-shadow: inset -1px 0 0 var(--dt-border); }
-.dt-table th.is-frozen-last { box-shadow: inset -1px -1px 0 var(--dt-border); }
+:where(.dt) .dt-table td.is-frozen { position: sticky; z-index: 1; }
+:where(.dt) .dt-table th.is-frozen { z-index: 3; }
+:where(.dt) .dt-table td.is-frozen-last { box-shadow: inset -1px 0 0 var(--dt-border); }
+:where(.dt) .dt-table th.is-frozen-last { box-shadow: inset -1px -1px 0 var(--dt-border); }
 
 /* The checkbox sits in the first column, with the name or the header label */
-.dt-name { display: inline-flex; align-items: center; gap: 10px; }
-.dt-check {
+:where(.dt) .dt-name { display: inline-flex; align-items: center; gap: 10px; }
+:where(.dt) .dt-check {
     /* An outlined box, filled with a tick when checked, in the table's own colours in both themes */
     appearance: none;
     -webkit-appearance: none;
@@ -291,18 +324,18 @@
     cursor: pointer;
     transition: background-color 0.12s var(--dt-ease), border-color 0.12s var(--dt-ease);
 }
-.dt-check:hover { border-color: var(--dt-text); }
-.dt-check:checked, .dt-check:indeterminate {
+:where(.dt) .dt-check:hover { border-color: var(--dt-text); }
+:where(.dt) .dt-check:checked, :where(.dt) .dt-check:indeterminate {
     border-color: var(--dt-text);
     background-color: var(--dt-text);
     background-image: var(--dt-tick);
 }
-.dt-check:indeterminate { background-image: var(--dt-dash); }
-.dt-check:focus-visible { outline: 2px solid var(--dt-text); outline-offset: 2px; }
-.dt-table tbody tr.is-selected td { background: color-mix(in srgb, var(--dt-text) 6%, var(--dt-bg)); }
+:where(.dt) .dt-check:indeterminate { background-image: var(--dt-dash); }
+:where(.dt) .dt-check:focus-visible { outline: 2px solid var(--dt-text); outline-offset: 2px; }
+:where(.dt) .dt-table tbody tr.is-selected td { background: color-mix(in srgb, var(--dt-text) 6%, var(--dt-bg)); }
 
 /* Row actions: a "…" button in a column that stays on the right */
-.dt-table .dt-actions {
+:where(.dt) .dt-table .dt-actions {
     position: sticky;
     right: 0;
     z-index: 1;
@@ -311,8 +344,8 @@
     text-align: center;
     box-shadow: inset 1px 0 0 var(--dt-border);
 }
-.dt-table th.dt-actions { z-index: 3; box-shadow: inset 1px -1px 0 var(--dt-border); }
-.dt-more {
+:where(.dt) .dt-table th.dt-actions { z-index: 3; box-shadow: inset 1px -1px 0 var(--dt-border); }
+:where(.dt) .dt-more {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -322,14 +355,14 @@
     border: 0;
     border-radius: 8px;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-more:hover, .dt-more[aria-expanded="true"] { background: var(--dt-hover); color: var(--dt-text) !important; }
-.dt-more svg { fill: currentColor; stroke-width: 1.5; }
+:where(.dt) .dt-more:hover, :where(.dt) .dt-more[aria-expanded="true"] { background: var(--dt-hover); color: var(--dt-text); }
+:where(.dt) .dt-more svg { fill: currentColor; stroke-width: 1.5; }
 
 /* Bulk actions: a bar that appears above the rows when any are selected */
-.dt-bulk {
+:where(.dt) .dt-bulk {
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -337,13 +370,13 @@
     border-top: 1px solid var(--dt-border);
     background: var(--dt-hover);
 }
-.dt-bulk[hidden] { display: none; }
+:where(.dt) .dt-bulk[hidden] { display: none; }
 /* The count and Clear on their own line, so any number of actions can sit below */
-.dt-bulk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
-.dt-bulk-count { font-weight: 500; }
-.dt-bulk-tools { display: flex; align-items: center; gap: 4px; margin-right: -6px; }
-.dt-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.dt-bulk-btn {
+:where(.dt) .dt-bulk-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; }
+:where(.dt) .dt-bulk-count { font-weight: 500; }
+:where(.dt) .dt-bulk-tools { display: flex; align-items: center; gap: 4px; margin-right: -6px; }
+:where(.dt) .dt-bulk-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+:where(.dt) .dt-bulk-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -354,9 +387,9 @@
     background: var(--dt-bg);
     cursor: pointer;
 }
-.dt-bulk-btn:hover, .dt-bulk-btn[aria-expanded="true"] { border-color: var(--dt-field-border); }
-.dt-bulk-btn svg { width: 15px; height: 15px; }
-.dt-bulk-clear {
+:where(.dt) .dt-bulk-btn:hover, :where(.dt) .dt-bulk-btn[aria-expanded="true"] { border-color: var(--dt-field-border); }
+:where(.dt) .dt-bulk-btn svg { width: 15px; height: 15px; }
+:where(.dt) .dt-bulk-clear {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -364,15 +397,14 @@
     border: 0;
     border-radius: 6px;
     background: none;
-    font-size: 13px;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-bulk-clear svg { width: 14px; height: 14px; }
-.dt-bulk-clear:hover { color: var(--dt-text) !important; background: var(--dt-bg); }
+:where(.dt) .dt-bulk-clear svg { width: 14px; height: 14px; }
+:where(.dt) .dt-bulk-clear:hover { color: var(--dt-text); background: var(--dt-bg); }
 
 /* A short message after an action */
-.dt .dt-toast {
+:where(.dt) .dt-toast {
     position: absolute;
     left: 50%;
     bottom: 62px;
@@ -392,10 +424,10 @@
     pointer-events: none;
     transition: opacity 0.2s var(--dt-ease), transform 0.2s var(--dt-ease-snappy);
 }
-.dt .dt-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
-.dt-dim { color: var(--dt-text-dim); }
+:where(.dt) .dt-toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+:where(.dt) .dt-dim { color: var(--dt-text-dim); }
 
-.dt-badge {
+:where(.dt) .dt-badge {
     display: inline-block;
     padding: 2px 8px;
     border-radius: 999px;
@@ -404,12 +436,12 @@
     background: var(--dt-grey-bg);
     color: var(--dt-grey);
 }
-.dt-badge[data-tone="blue"]   { background: var(--dt-blue-bg);   color: var(--dt-blue); }
-.dt-badge[data-tone="green"]  { background: var(--dt-green-bg);  color: var(--dt-green); }
-.dt-badge[data-tone="yellow"] { background: var(--dt-yellow-bg); color: var(--dt-yellow); }
-.dt-badge[data-tone="orange"] { background: var(--dt-orange-bg); color: var(--dt-orange); }
-.dt-badge[data-tone="red"]    { background: var(--dt-red-bg);    color: var(--dt-red); }
-.dt-badge[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
+:where(.dt) .dt-badge[data-tone="blue"]   { background: var(--dt-blue-bg);   color: var(--dt-blue); }
+:where(.dt) .dt-badge[data-tone="green"]  { background: var(--dt-green-bg);  color: var(--dt-green); }
+:where(.dt) .dt-badge[data-tone="yellow"] { background: var(--dt-yellow-bg); color: var(--dt-yellow); }
+:where(.dt) .dt-badge[data-tone="orange"] { background: var(--dt-orange-bg); color: var(--dt-orange); }
+:where(.dt) .dt-badge[data-tone="red"]    { background: var(--dt-red-bg);    color: var(--dt-red); }
+:where(.dt) .dt-badge[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
 
 /* Rows the app opens on a click, and the wait while an action finishes */
 .dt[data-row-click] [data-dt-body] tr, .dt[data-row-click] .dt-list li { cursor: pointer; }
@@ -432,31 +464,31 @@
 @media (prefers-reduced-motion: reduce) { .dt[data-loading] .dt-foot::before { animation: none; width: 100%; opacity: 0.5; } }
 
 /* Cells: alignment, and the built-in cells beyond text, badges and dates (see cells.ts) */
-.dt-table .dt-align-right { text-align: right; }
-.dt-table .dt-align-center { text-align: center; }
-.dt-table th.dt-align-right .dt-name { flex-direction: row-reverse; }
-.dt-rating { display: inline-flex; gap: 1px; vertical-align: middle; }
-.dt .dt-rating svg { width: 14px; height: 14px; color: var(--dt-border); stroke-width: 1.5; }
-.dt .dt-rating svg.is-on { color: var(--dt-text); fill: currentColor; }
-.dt-meter { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; font-variant-numeric: tabular-nums; }
-.dt-meter-bar { display: block; width: 64px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--dt-text) 12%, var(--dt-bg)); overflow: hidden; }
-.dt-meter-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--dt-active-bg); }
-.dt-meter-n { min-width: 3ch; font-size: 13px; color: var(--dt-text-dim); text-align: right; }
-.dt-bool { display: inline-flex; align-items: center; color: var(--dt-text-dim); }
-.dt-bool.is-on { color: var(--dt-text); }
-.dt-img { display: block; max-width: none; margin: 0; background: var(--dt-hover); }
-.dt-img[data-shape="rounded"] { border-radius: 4px; }
-.dt-img[data-shape="circle"] { border-radius: 50%; }
-.dt-link { color: inherit; text-decoration: underline; text-decoration-color: var(--dt-border); text-underline-offset: 3px; }
-.dt-link:hover { text-decoration-color: currentColor; }
-.dt-tags { display: inline-flex; flex-wrap: nowrap; gap: 4px; vertical-align: middle; }
-.dt-table td > .dt-tags:first-child { margin-left: -8px; }
+:where(.dt) .dt-table .dt-align-right { text-align: right; }
+:where(.dt) .dt-table .dt-align-center { text-align: center; }
+:where(.dt) .dt-table th.dt-align-right .dt-name { flex-direction: row-reverse; }
+:where(.dt) .dt-rating { display: inline-flex; gap: 1px; vertical-align: middle; }
+:where(.dt) .dt-rating svg { width: 14px; height: 14px; color: var(--dt-border); stroke-width: 1.5; }
+:where(.dt) .dt-rating svg.is-on { color: var(--dt-text); fill: currentColor; }
+:where(.dt) .dt-meter { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; font-variant-numeric: tabular-nums; }
+:where(.dt) .dt-meter-bar { display: block; width: 64px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--dt-text) 12%, var(--dt-bg)); overflow: hidden; }
+:where(.dt) .dt-meter-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--dt-active-bg); }
+:where(.dt) .dt-meter-n { min-width: 3ch; font-size: 13px; color: var(--dt-text-dim); text-align: right; }
+:where(.dt) .dt-bool { display: inline-flex; align-items: center; color: var(--dt-text-dim); }
+:where(.dt) .dt-bool.is-on { color: var(--dt-text); }
+:where(.dt) .dt-img { display: block; max-width: none; margin: 0; background: var(--dt-hover); }
+:where(.dt) .dt-img[data-shape="rounded"] { border-radius: 4px; }
+:where(.dt) .dt-img[data-shape="circle"] { border-radius: 50%; }
+:where(.dt) .dt-link { color: inherit; text-decoration: underline; text-decoration-color: var(--dt-border); text-underline-offset: 3px; }
+:where(.dt) .dt-link:hover { text-decoration-color: currentColor; }
+:where(.dt) .dt-tags { display: inline-flex; flex-wrap: nowrap; gap: 4px; vertical-align: middle; }
+:where(.dt) .dt-table td > .dt-tags:first-child { margin-left: -8px; }
 /* Cells drawn by React (or any node) sit inline like text */
-.dt [data-dt-slot], .dt .dt-react { display: contents; }
+:where(.dt) [data-dt-slot], :where(.dt) .dt-react { display: contents; }
 
 /* Cards, for narrow screens */
-.dt-list { display: none; margin: 0; padding: 0; list-style: none; }
-.dt .dt-list li {
+:where(.dt) .dt-list { display: none; margin: 0; padding: 0; list-style: none; }
+:where(.dt) .dt-list li {
     /* A grid, so the checkbox and the actions button line up with the name's line, whatever the font does,
        and the avatar sits beside the name and second lines */
     display: grid;
@@ -480,35 +512,35 @@
         ".     sub sub"
         ".     badges badges";
 }
-.dt-list .dt-check { grid-area: check; }
-.dt-list .dt-avatar { grid-area: avatar; }
-.dt-list-top { grid-area: top; }
-.dt-list .dt-more { grid-area: more; }
-.dt-list-sub { grid-area: sub; }
-.dt-list-badges { grid-area: badges; }
+:where(.dt) .dt-list .dt-check { grid-area: check; }
+:where(.dt) .dt-list .dt-avatar { grid-area: avatar; }
+:where(.dt) .dt-list-top { grid-area: top; }
+:where(.dt) .dt-list .dt-more { grid-area: more; }
+:where(.dt) .dt-list-sub { grid-area: sub; }
+:where(.dt) .dt-list-badges { grid-area: badges; }
 /* A card the app draws itself: the checkbox, its body, and the ⋯ button */
-.dt .dt-list li.dt-list-custom { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "check body more"; align-items: start; }
-.dt-list-custom .dt-check { margin-top: 2px; }
-.dt-list-body { grid-area: body; min-width: 0; }
-.dt .dt-list li::before { content: none; }
-.dt .dt-list li:last-child { border-bottom: 0; }
-.dt-list-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
-.dt-list-name { font-weight: 500; }
-.dt-list-date, .dt-list-sub { font-size: 13px; color: var(--dt-text-dim); }
-.dt-list-badges { display: flex; gap: 6px; margin-top: 8px; }
+:where(.dt) .dt-list li.dt-list-custom { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "check body more"; align-items: start; }
+:where(.dt) .dt-list-custom .dt-check { margin-top: 2px; }
+:where(.dt) .dt-list-body { grid-area: body; min-width: 0; }
+:where(.dt) .dt-list li::before { content: none; }
+:where(.dt) .dt-list li:last-child { border-bottom: 0; }
+:where(.dt) .dt-list-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }
+:where(.dt) .dt-list-name { font-weight: 500; }
+:where(.dt) .dt-list-date, :where(.dt) .dt-list-sub { font-size: 13px; color: var(--dt-text-dim); }
+:where(.dt) .dt-list-badges { display: flex; gap: 6px; margin-top: 8px; }
 .dt[data-density="compact"] .dt-list li { padding-block: 8px; }
 .dt[data-density="compact"] .dt-list-badges { margin-top: 4px; }
 
-.dt .dt-empty {
+:where(.dt) .dt-empty {
     margin: 0;
     padding: 32px 12px;
     text-align: center;
     color: var(--dt-text-dim);
 }
-.dt-empty button { padding: 0; border: 0; background: none; text-decoration: underline; cursor: pointer; color: var(--dt-text) !important; }
+:where(.dt) .dt-empty button { padding: 0; border: 0; background: none; text-decoration: underline; cursor: pointer; color: var(--dt-text); }
 
 /* The footer: saved views on the left, paging on the right */
-.dt-foot {
+:where(.dt) .dt-foot {
     position: relative;
     display: flex;
     flex-wrap: wrap;
@@ -518,8 +550,8 @@
     padding: 10px 12px;
     border-top: 1px solid var(--dt-border);
 }
-.dt-views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.dt-view, .dt-view-add {
+:where(.dt) .dt-views { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+:where(.dt) .dt-view, :where(.dt) .dt-view-add {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -528,15 +560,15 @@
     border: 0;
     border-radius: 8px;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-view:hover, .dt-view-add:hover { color: var(--dt-text) !important; background: var(--dt-hover); }
-.dt-view.is-active { background: var(--dt-active-bg); color: var(--dt-active-text) !important; }
-.dt-view-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-accent); }
-.dt-view-add svg { width: 14px; height: 14px; }
-.dt-view-form { display: inline-flex; gap: 4px; margin: 0; }
-.dt-view-form input {
+:where(.dt) .dt-view:hover, :where(.dt) .dt-view-add:hover { color: var(--dt-text); background: var(--dt-hover); }
+:where(.dt) .dt-view.is-active { background: var(--dt-active-bg); color: var(--dt-active-text); }
+:where(.dt) .dt-view-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dt-accent); }
+:where(.dt) .dt-view-add svg { width: 14px; height: 14px; }
+:where(.dt) .dt-view-form { display: inline-flex; gap: 4px; margin: 0; }
+:where(.dt) .dt-view-form input {
     width: 120px;
     height: 30px;
     padding: 0 10px;
@@ -546,19 +578,19 @@
     font: inherit;
     color: var(--dt-text);
 }
-.dt-view-form input:focus { outline: 2px solid var(--dt-text); outline-offset: -1px; }
-.dt-view-form button {
+:where(.dt) .dt-view-form input:focus { outline: 2px solid var(--dt-text); outline-offset: -1px; }
+:where(.dt) .dt-view-form button {
     height: 30px;
     padding: 0 12px;
     border: 0;
     border-radius: 8px;
     background: var(--dt-active-bg);
-    color: var(--dt-active-text) !important;
+    color: var(--dt-active-text);
     cursor: pointer;
 }
-.dt-pager { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--dt-text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
-.dt-range { margin-right: 8px; }
-.dt-page {
+:where(.dt) .dt-pager { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--dt-text-dim); font-size: 13px; font-variant-numeric: tabular-nums; }
+:where(.dt) .dt-range { margin-right: 8px; }
+:where(.dt) .dt-page {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -570,11 +602,11 @@
     background: var(--dt-bg);
     cursor: pointer;
 }
-.dt-page:hover:not(:disabled) { background: var(--dt-hover); }
+:where(.dt) .dt-page:hover:not(:disabled) { background: var(--dt-hover); }
 /* Icon-only buttons: a bigger icon in the same size of button */
-.dt-page svg, .dt-more svg { width: 18px; height: 18px; }
-.dt-page:disabled { opacity: 0.4; cursor: default; }
-.dt-page-label {
+:where(.dt) .dt-page svg, :where(.dt) .dt-more svg { width: 18px; height: 18px; }
+:where(.dt) .dt-page:disabled { opacity: 0.4; cursor: default; }
+:where(.dt) .dt-page-label {
     /* A button like Previous and Next beside it */
     height: 30px;
     padding: 0 10px;
@@ -583,13 +615,13 @@
     background: var(--dt-bg);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
-    color: var(--dt-text) !important;
+    color: var(--dt-text);
     cursor: pointer;
 }
-.dt-page-label:hover, .dt-page-label[aria-expanded="true"] { background: var(--dt-hover); }
+:where(.dt) .dt-page-label:hover, :where(.dt) .dt-page-label[aria-expanded="true"] { background: var(--dt-hover); }
 
 /* The menu: Filters (with nested values), a chip's values, or View */
-.dt-menu {
+:where(.dt) .dt-menu {
     position: absolute;
     z-index: 30;
     width: 248px;
@@ -601,9 +633,9 @@
     box-shadow: var(--dt-shadow);
     transform-origin: top left;
 }
-.dt-menu[hidden] { display: none; }
-.dt-menu-search { position: relative; padding: 4px 4px 6px; }
-.dt-menu-search input {
+:where(.dt) .dt-menu[hidden] { display: none; }
+:where(.dt) .dt-menu-search { position: relative; padding: 4px 4px 6px; }
+:where(.dt) .dt-menu-search input {
     width: 100%;
     height: 32px;
     padding: 0 10px;
@@ -613,8 +645,8 @@
     font: inherit;
     color: var(--dt-text);
 }
-.dt-menu-list { max-height: 260px; overflow-y: auto; }
-.dt-opt {
+:where(.dt) .dt-menu-list { max-height: 260px; overflow-y: auto; }
+:where(.dt) .dt-opt {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -627,13 +659,13 @@
     text-align: left;
     cursor: pointer;
 }
-.dt-opt > span:not(.dt-dot):not(.dt-count):not(.dt-opt-note) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dt-opt:hover:not(:disabled) { background: var(--dt-hover); }
-.dt-opt:disabled { color: var(--dt-text-dim); cursor: default; }
-.dt-opt svg { color: var(--dt-text-dim); }
-.dt-opt.is-on svg { color: var(--dt-text); }
-.dt-back { color: var(--dt-text-dim) !important; }
-.dt-count {
+:where(.dt) .dt-opt > span:not(.dt-dot):not(.dt-count):not(.dt-opt-note) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.dt) .dt-opt:hover:not(:disabled) { background: var(--dt-hover); }
+:where(.dt) .dt-opt:disabled { color: var(--dt-text-dim); cursor: default; }
+:where(.dt) .dt-opt svg { color: var(--dt-text-dim); }
+:where(.dt) .dt-opt.is-on svg { color: var(--dt-text); }
+:where(.dt) .dt-back { color: var(--dt-text-dim); }
+:where(.dt) .dt-count {
     min-width: 18px;
     padding: 0 6px;
     border-radius: 999px;
@@ -642,23 +674,23 @@
     font-size: 12px;
     text-align: center;
 }
-.dt-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dt-grey); flex: none; }
-.dt-dot[data-tone="blue"]   { background: var(--dt-blue); }
-.dt-dot[data-tone="green"]  { background: var(--dt-green); }
-.dt-dot[data-tone="yellow"] { background: var(--dt-yellow); }
-.dt-dot[data-tone="orange"] { background: var(--dt-orange); }
-.dt-dot[data-tone="red"]    { background: var(--dt-red); }
-.dt-dot[data-tone="purple"] { background: var(--dt-purple); }
-.dt-menu .dt-menu-heading {
+:where(.dt) .dt-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--dt-grey); flex: none; }
+:where(.dt) .dt-dot[data-tone="blue"]   { background: var(--dt-blue); }
+:where(.dt) .dt-dot[data-tone="green"]  { background: var(--dt-green); }
+:where(.dt) .dt-dot[data-tone="yellow"] { background: var(--dt-yellow); }
+:where(.dt) .dt-dot[data-tone="orange"] { background: var(--dt-orange); }
+:where(.dt) .dt-dot[data-tone="red"]    { background: var(--dt-red); }
+:where(.dt) .dt-dot[data-tone="purple"] { background: var(--dt-purple); }
+:where(.dt) .dt-menu .dt-menu-heading {
     margin: 0;
     padding: 8px 8px 4px;
     font-size: 12px;
     color: var(--dt-text-dim);
 }
-.dt-menu .dt-menu-none { margin: 0; padding: 8px; color: var(--dt-text-dim); }
-.dt-menu-rule { height: 1px; margin: 4px 0; background: var(--dt-border); }
-.dt-seg { display: flex; gap: 2px; margin: 2px 4px 4px; padding: 3px; border-radius: 8px; background: var(--dt-hover); }
-.dt-seg button {
+:where(.dt) .dt-menu .dt-menu-none { margin: 0; padding: 8px; color: var(--dt-text-dim); }
+:where(.dt) .dt-menu-rule { height: 1px; margin: 4px 0; background: var(--dt-border); }
+:where(.dt) .dt-seg { display: flex; gap: 2px; margin: 2px 4px 4px; padding: 3px; border-radius: 8px; background: var(--dt-hover); }
+:where(.dt) .dt-seg button {
     flex: 1;
     height: 30px;
     padding: 0 12px;
@@ -666,10 +698,10 @@
     border: 0;
     border-radius: 6px;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-seg button[aria-pressed="true"] { background: var(--dt-bg); color: var(--dt-text) !important; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+:where(.dt) .dt-seg button[aria-pressed="true"] { background: var(--dt-bg); color: var(--dt-text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 
 /* Cards replace the table. Automatic on a narrow table, or picked in the View menu */
 .dt[data-layout="cards"] .dt-table { display: none; }
@@ -678,30 +710,30 @@
     .dt[data-layout="auto"] .dt-table { display: none; }
     .dt[data-layout="auto"] .dt-list { display: block; }
     /* Two footer rows on a phone: the saved views, then the count and the paging */
-    .dt-foot { flex-direction: column; align-items: stretch; }
+    :where(.dt) .dt-foot { flex-direction: column; align-items: stretch; }
     /* A line between the two rows, across the full width */
-    .dt-pager { margin: 0 -12px; padding: 8px 12px 0; border-top: 1px solid var(--dt-border); }
-    .dt-range { margin-right: auto; }
-    .dt-view-add { width: 30px; padding: 0; justify-content: center; }
-    .dt-view-add-label { display: none; }
-    .dt-view-add svg { width: 16px; height: 16px; }
+    :where(.dt) .dt-pager { margin: 0 -12px; padding: 8px 12px 0; border-top: 1px solid var(--dt-border); }
+    :where(.dt) .dt-range { margin-right: auto; }
+    :where(.dt) .dt-view-add { width: 30px; padding: 0; justify-content: center; }
+    :where(.dt) .dt-view-add-label { display: none; }
+    :where(.dt) .dt-view-add svg { width: 16px; height: 16px; }
     /* Bulk actions stay on one line and scroll sideways if there are more than fit */
-    .dt-bulk-actions { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
-    .dt-bulk-actions::-webkit-scrollbar { display: none; }
-    .dt-bulk-btn { flex: none; }
+    :where(.dt) .dt-bulk-actions { flex-wrap: nowrap; overflow-x: auto; margin: 0 -12px; padding: 0 12px; scrollbar-width: none; }
+    :where(.dt) .dt-bulk-actions::-webkit-scrollbar { display: none; }
+    :where(.dt) .dt-bulk-btn { flex: none; }
     /* Rows on a phone: keep the frozen column narrow so there's room to scroll the rest, by cutting long names short */
-    .dt-table td .dt-name > span:last-child { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
-    .dt-table th, .dt-table td { padding-right: 12px; }
-    .dt-btn { padding: 0 10px; }
+    :where(.dt) .dt-table td .dt-name > span:last-child { max-width: 104px; overflow: hidden; text-overflow: ellipsis; }
+    :where(.dt) .dt-table th, :where(.dt) .dt-table td { padding-right: 12px; }
+    :where(.dt) .dt-btn { padding: 0 10px; }
     /* One line on a phone: the bar's buttons become icons */
-    .dt-btn { width: 36px; padding: 0; justify-content: center; }
-    .dt-btn-label, .dt .dt-btn-chevron { display: none; }
-    .dt-btn svg { width: 19px; height: 19px; }
+    :where(.dt) .dt-btn { width: 36px; padding: 0; justify-content: center; }
+    :where(.dt) .dt-btn-label, :where(.dt) .dt-btn-chevron { display: none; }
+    :where(.dt) .dt-btn svg { width: 19px; height: 19px; }
 }
 
 /* Go to page: a number and Go, when there are too many pages to list */
-.dt-goto { display: flex; gap: 6px; margin: 0; padding: 4px; }
-.dt-goto input {
+:where(.dt) .dt-goto { display: flex; gap: 6px; margin: 0; padding: 4px; }
+:where(.dt) .dt-goto input {
     flex: 1;
     min-width: 0;
     height: 32px;
@@ -712,20 +744,20 @@
     font: inherit;
     color: var(--dt-text);
 }
-.dt-goto button {
+:where(.dt) .dt-goto button {
     height: 32px;
     padding: 0 14px;
     border-radius: 8px;
     background: var(--dt-active-bg);
-    color: var(--dt-active-text) !important;
+    color: var(--dt-active-text);
     text-align: center;
 }
 
 /* The date filter: presets, then a custom range */
-.dt-dates { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; padding: 2px 4px 4px; }
-.dt-dates label { min-width: 0; }
-.dt-dates label { display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--dt-text-dim); }
-.dt-dates input {
+:where(.dt) .dt-dates { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; padding: 2px 4px 4px; }
+:where(.dt) .dt-dates label { min-width: 0; }
+:where(.dt) .dt-dates label { display: grid; grid-template-columns: 40px 1fr; align-items: center; gap: 8px; font-size: 12px; color: var(--dt-text-dim); }
+:where(.dt) .dt-dates input {
     /* iOS gives date fields a fixed minimum width and centred text unless the native look is turned off */
     -webkit-appearance: none;
     appearance: none;
@@ -745,30 +777,30 @@
     color-scheme: var(--dt-scheme);
 }
 /* iOS draws the date in its own inner box: centred, at its own size and sitting high. Line it up like the other fields */
-.dt-dates input::-webkit-date-and-time-value {
+:where(.dt) .dt-dates input::-webkit-date-and-time-value {
     margin: 0;
     text-align: left;
     font-size: 14px;
     line-height: 34px;
 }
-.dt-dates input::-webkit-datetime-edit { padding: 0; line-height: 34px; }
-.dt-dates button {
+:where(.dt) .dt-dates input::-webkit-datetime-edit { padding: 0; line-height: 34px; }
+:where(.dt) .dt-dates button {
     grid-column: 1 / -1;
     text-align: center;
     height: 36px;
     border: 0;
     border-radius: 8px;
     background: var(--dt-active-bg);
-    color: var(--dt-active-text) !important;
+    color: var(--dt-active-text);
     cursor: pointer;
 }
-.dt-opt-note { font-size: 12px; color: var(--dt-text-dim); }
+:where(.dt) .dt-opt-note { font-size: 12px; color: var(--dt-text-dim); }
 
 /* Avatars: initials on a soft colour, or a picture, at any size and shape. The script sets the sizes from the config's
    `avatar` as custom properties on .dt: in rows (--dt-avatar-w and -h), compact rows (--dt-avatar-compact-w and -h)
    and cards (--dt-avatar-card-w and -h), with the initials' sizes to match. data-avatar-shape picks the corners, and
    data-avatar-compact="hidden" (the default) leaves them out of the compact density */
-.dt-avatar {
+:where(.dt) .dt-avatar {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -782,13 +814,13 @@
     background: var(--dt-grey-bg);
     color: var(--dt-grey);
 }
-.dt-avatar[data-tone="blue"]   { background: var(--dt-blue-bg);   color: var(--dt-blue); }
-.dt-avatar[data-tone="green"]  { background: var(--dt-green-bg);  color: var(--dt-green); }
-.dt-avatar[data-tone="yellow"] { background: var(--dt-yellow-bg); color: var(--dt-yellow); }
-.dt-avatar[data-tone="orange"] { background: var(--dt-orange-bg); color: var(--dt-orange); }
-.dt-avatar[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
+:where(.dt) .dt-avatar[data-tone="blue"]   { background: var(--dt-blue-bg);   color: var(--dt-blue); }
+:where(.dt) .dt-avatar[data-tone="green"]  { background: var(--dt-green-bg);  color: var(--dt-green); }
+:where(.dt) .dt-avatar[data-tone="yellow"] { background: var(--dt-yellow-bg); color: var(--dt-yellow); }
+:where(.dt) .dt-avatar[data-tone="orange"] { background: var(--dt-orange-bg); color: var(--dt-orange); }
+:where(.dt) .dt-avatar[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
 /* In a card the avatar sits beside the name and second lines, as tall as the two of them (or all three, when it's tall) */
-.dt-list .dt-avatar { width: var(--dt-avatar-card-w, 40px); height: var(--dt-avatar-card-h, 40px); font-size: var(--dt-avatar-card-font, 14px); }
+:where(.dt) .dt-list .dt-avatar { width: var(--dt-avatar-card-w, 40px); height: var(--dt-avatar-card-h, 40px); font-size: var(--dt-avatar-card-font, 14px); }
 .dt[data-density="compact"] .dt-avatar { width: var(--dt-avatar-compact-w); height: var(--dt-avatar-compact-h); font-size: var(--dt-avatar-compact-font); }
 .dt[data-density="compact"][data-avatar-compact="hidden"] .dt-avatar, .dt[data-avatar="none"] .dt-avatar { display: none; }
 .dt[data-avatar-tall] .dt-list li { grid-template-areas: "check avatar top more" ".     avatar sub sub" ".     avatar badges badges"; }
@@ -799,14 +831,14 @@
 .dt[data-avatar-shape="rounded"] .dt-list img.dt-avatar { border-radius: 6px; }
 .dt[data-avatar-shape="square"] .dt-avatar { border-radius: 0; }
 /* Pictures fill their box (or fit inside it), on a soft background while they load; a blank keeps the space */
-.dt img.dt-avatar { display: block; max-width: none; margin: 0; object-fit: var(--dt-avatar-fit, cover); background: var(--dt-hover); }   /* not the page's own image styles */
-.dt .dt-avatar-blank { background: none; }
+:where(.dt) img.dt-avatar { display: block; max-width: none; margin: 0; object-fit: var(--dt-avatar-fit, cover); background: var(--dt-hover); }   /* not the page's own image styles */
+:where(.dt) .dt-avatar-blank { background: none; }
 /* Beside a picture, a card's badges line up with its edge rather than with the text above */
 .dt[data-avatar-image] .dt-list-badges { margin-left: 0; }
 
 /* "Pick a date" over an empty date field, with the browser's own empty text (like mm/dd/yyyy) hidden under it */
-.dt-date-field { position: relative; display: block; min-width: 0; }
-.dt-date-ph {
+:where(.dt) .dt-date-field { position: relative; display: block; min-width: 0; }
+:where(.dt) .dt-date-ph {
     position: absolute;
     left: 11px;
     top: 50%;
@@ -816,13 +848,13 @@
     pointer-events: none;
     display: none;
 }
-.dt-dates input[data-empty] + .dt-date-ph { display: block; }
-.dt-dates input[data-empty]:not(:focus)::-webkit-datetime-edit { color: transparent; }
-.dt-dates input[data-empty]:focus + .dt-date-ph { display: none; }
+:where(.dt) .dt-dates input[data-empty] + .dt-date-ph { display: block; }
+:where(.dt) .dt-dates input[data-empty]:not(:focus)::-webkit-datetime-edit { color: transparent; }
+:where(.dt) .dt-dates input[data-empty]:focus + .dt-date-ph { display: none; }
 
 /* Clear buttons in every search box: an x that appears once there's something typed (the browser's own is hidden) */
-.dt input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
-.dt-search-x {
+:where(.dt) input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+:where(.dt) .dt-search-x {
     display: none;
     align-items: center;
     justify-content: center;
@@ -834,20 +866,20 @@
     border: 0;
     border-radius: 6px;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-search-x svg { width: 14px; height: 14px; }
-.dt-search-x:hover { background: var(--dt-hover); color: var(--dt-text) !important; }
-.dt input[type="search"]:not(:placeholder-shown) + .dt-search-x { display: inline-flex; }
-.dt-menu-search .dt-search-x { position: absolute; right: 8px; top: 50%; transform: translateY(calc(-50% - 1px)); margin: 0; }
-.dt-menu-search input { padding-right: 32px; }
-.dt-list-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:where(.dt) .dt-search-x svg { width: 14px; height: 14px; }
+:where(.dt) .dt-search-x:hover { background: var(--dt-hover); color: var(--dt-text); }
+:where(.dt) input[type="search"]:not(:placeholder-shown) + .dt-search-x { display: inline-flex; }
+:where(.dt) .dt-menu-search .dt-search-x { position: absolute; right: 8px; top: 50%; transform: translateY(calc(-50% - 1px)); margin: 0; }
+:where(.dt) .dt-menu-search input { padding-right: 32px; }
+:where(.dt) .dt-list-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Badges are padded pills, so their text sits 8px in from their edge. Pull them back by that much where they start
    a line, so the text lines up with the header label above (rows) or the second line above (cards) */
-.dt-table td > .dt-badge:first-child { margin-left: -8px; }
-.dt-list-badges { margin-left: -8px; }
+:where(.dt) .dt-table td > .dt-badge:first-child { margin-left: -8px; }
+:where(.dt) .dt-list-badges { margin-left: -8px; }
 
 
 /* Folder tabs on top of the table. The selected tab is the table's own colour and border, and joins it with corners that
@@ -856,15 +888,18 @@
    and the table's colour outside it. Each stop is softened by a fraction of a pixel, so the curve isn't jagged. Each box overlaps the tab's side border, so the curve carries the border on, instead of the border running straight past it */
 .dt-ftabs {
     --r: 10px;
+    box-sizing: border-box;
     position: relative;
     z-index: 1;
     display: flex;
     margin-bottom: -1px;
-    font-family: var(--dt-font);
-    font-size: 14px;
+    font: 400 14px/1.4 var(--dt-font);
+    letter-spacing: normal;
+    word-spacing: normal;
+    text-transform: none;
 }
 .dt-ftabs + .dt { margin-top: 0; }
-.dt-ftab {
+:where(.dt-ftabs) .dt-ftab {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -875,13 +910,13 @@
     border-bottom: 0;
     border-radius: var(--r) var(--r) 0 0;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
 }
-.dt-ftab:hover { color: var(--dt-text) !important; }
-.dt-ftab[aria-selected="true"] { border-color: var(--dt-border); background: var(--dt-bg); color: var(--dt-text) !important; }
-.dt-ftab[aria-selected="true"]::before,
-.dt-ftab[aria-selected="true"]::after {
+:where(.dt-ftabs) .dt-ftab:hover { color: var(--dt-text); }
+:where(.dt-ftabs) .dt-ftab[aria-selected="true"] { border-color: var(--dt-border); background: var(--dt-bg); color: var(--dt-text); }
+:where(.dt-ftabs) .dt-ftab[aria-selected="true"]::before,
+:where(.dt-ftabs) .dt-ftab[aria-selected="true"]::after {
     content: "";
     position: absolute;
     bottom: 0;
@@ -894,27 +929,27 @@
         var(--dt-bg) calc(var(--r) + 0.2px));
     pointer-events: none;
 }
-.dt-ftab[aria-selected="true"]::before { right: 100%; --x: 0%; }
-.dt-ftab[aria-selected="true"]::after { left: 100%; --x: 100%; }
+:where(.dt-ftabs) .dt-ftab[aria-selected="true"]::before { right: 100%; --x: 0%; }
+:where(.dt-ftabs) .dt-ftab[aria-selected="true"]::after { left: 100%; --x: 100%; }
 /* The first tab sits on the table's corner: square the corner off and drop that curve */
-.dt-ftab:first-child::before { display: none; }
+:where(.dt-ftabs) .dt-ftab:first-child::before { display: none; }
 .dt-ftabs:has(> .dt-ftab:first-child[aria-selected="true"]) + .dt { border-top-left-radius: 0; }
-.dt-ftab:focus-visible { outline: 2px solid var(--dt-text); outline-offset: -4px; }
-.dt-ftab-count { font-size: 12px; color: var(--dt-text-dim); font-variant-numeric: tabular-nums; }
-@media (max-width: 400px) { .dt-ftab { padding: 0 11px; } }
+:where(.dt-ftabs) .dt-ftab:focus-visible { outline: 2px solid var(--dt-text); outline-offset: -4px; }
+:where(.dt-ftabs) .dt-ftab-count { font-size: 12px; color: var(--dt-text-dim); font-variant-numeric: tabular-nums; }
+@media (max-width: 400px) { :where(.dt-ftabs) .dt-ftab { padding: 0 11px; } }
 
 /* Three letters, like BMW, set smaller to fit */
-.dt-avatar[data-long] { font-size: var(--dt-avatar-font-long, 8.5px); letter-spacing: 0; }
-.dt-list .dt-avatar[data-long] { font-size: var(--dt-avatar-card-font-long, 12px); }
+:where(.dt) .dt-avatar[data-long] { font-size: var(--dt-avatar-font-long, 8.5px); letter-spacing: 0; }
+:where(.dt) .dt-list .dt-avatar[data-long] { font-size: var(--dt-avatar-card-font-long, 12px); }
 
 /* A card's top line stays one line: long names end in "…", and the corner label never wraps */
-.dt-list-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dt-list-date { flex: none; white-space: nowrap; }
+:where(.dt) .dt-list-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.dt) .dt-list-date { flex: none; white-space: nowrap; }
 
 /* Column headers: ▾ opens the column's menu (shown on hover with a mouse, always on touch screens),
    the right edge drags to resize, and a small number shows each column's place when sorting by several */
-.dt-table th { overflow: visible; }
-.dt-col-menu {
+:where(.dt) .dt-table th { overflow: visible; }
+:where(.dt) .dt-col-menu {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -925,15 +960,15 @@
     border: 0;
     border-radius: 5px;
     background: none;
-    color: var(--dt-text-dim) !important;
+    color: var(--dt-text-dim);
     cursor: pointer;
     opacity: 0;
 }
-.dt-col-menu svg { width: 13px; height: 13px; }
-.dt-table th:hover .dt-col-menu, .dt-col-menu:focus-visible, .dt-col-menu[aria-expanded="true"] { opacity: 1; }
-.dt-col-menu:hover, .dt-col-menu[aria-expanded="true"] { background: var(--dt-hover); color: var(--dt-text) !important; }
-@media (hover: none) { .dt-col-menu { opacity: 1; } }
-.dt-sort-n {
+:where(.dt) .dt-col-menu svg { width: 13px; height: 13px; }
+:where(.dt) .dt-table th:hover .dt-col-menu, :where(.dt) .dt-col-menu:focus-visible, :where(.dt) .dt-col-menu[aria-expanded="true"] { opacity: 1; }
+:where(.dt) .dt-col-menu:hover, :where(.dt) .dt-col-menu[aria-expanded="true"] { background: var(--dt-hover); color: var(--dt-text); }
+@media (hover: none) { :where(.dt) .dt-col-menu { opacity: 1; } }
+:where(.dt) .dt-sort-n {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -947,7 +982,7 @@
     font-size: 10px;
     font-variant-numeric: tabular-nums;
 }
-.dt-resize {
+:where(.dt) .dt-resize {
     position: absolute;
     top: 0;
     right: -5px;
@@ -957,16 +992,16 @@
     cursor: col-resize;
     touch-action: none;
 }
-.dt-resize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 4px; width: 2px; border-radius: 1px; background: transparent; }
-.dt-table th:hover .dt-resize::after, .dt.is-resizing .dt-resize::after { background: var(--dt-border); }
+:where(.dt) .dt-resize::after { content: ""; position: absolute; top: 25%; bottom: 25%; left: 4px; width: 2px; border-radius: 1px; background: transparent; }
+:where(.dt) .dt-table th:hover .dt-resize::after, .dt.is-resizing .dt-resize::after { background: var(--dt-border); }
 .dt.is-resizing { cursor: col-resize; user-select: none; }
-.dt-table .dt-sized { overflow: hidden; text-overflow: ellipsis; }
-.dt-table td.dt-sized .dt-name { max-width: 100%; }
-.dt-table td.dt-sized .dt-name > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+:where(.dt) .dt-table .dt-sized { overflow: hidden; text-overflow: ellipsis; }
+:where(.dt) .dt-table td.dt-sized .dt-name { max-width: 100%; }
+:where(.dt) .dt-table td.dt-sized .dt-name > span:last-child { overflow: hidden; text-overflow: ellipsis; }
 
 /* A filter's condition (is, is not, contains, doesn't contain) */
-.dt-cond { padding: 4px 4px 2px; }
-.dt-cond select {
+:where(.dt) .dt-cond { padding: 4px 4px 2px; }
+:where(.dt) .dt-cond select {
     width: 100%;
     height: 32px;
     padding: 0 28px 0 10px;
@@ -982,10 +1017,10 @@
 }
 
 /* Sort levels in the View menu's Sort */
-.dt-sort-levels { display: grid; gap: 2px; padding: 2px 0; }
-.dt-sort-level { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 4px 0 8px; }
-.dt-sort-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dt-sort-dir, .dt-sort-x {
+:where(.dt) .dt-sort-levels { display: grid; gap: 2px; padding: 2px 0; }
+:where(.dt) .dt-sort-level { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 4px 0 8px; }
+:where(.dt) .dt-sort-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.dt) .dt-sort-dir, :where(.dt) .dt-sort-x {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -994,18 +1029,23 @@
     border: 1px solid var(--dt-border);
     border-radius: 7px;
     background: var(--dt-bg);
-    font-size: 12px;
-    color: var(--dt-text) !important;
+    color: var(--dt-text);
     cursor: pointer;
 }
-.dt-sort-dir svg { width: 13px; height: 13px; }
-.dt-sort-x { width: 28px; padding: 0; justify-content: center; border-color: transparent; color: var(--dt-text-dim) !important; }
-.dt-sort-x:hover:not(:disabled) { background: var(--dt-hover); color: var(--dt-text) !important; }
-.dt-sort-x:disabled { opacity: 0.35; cursor: default; }
+:where(.dt) .dt-sort-dir svg { width: 13px; height: 13px; }
+:where(.dt) .dt-sort-x { width: 28px; padding: 0; justify-content: center; border-color: transparent; color: var(--dt-text-dim); }
+:where(.dt) .dt-sort-x:hover:not(:disabled) { background: var(--dt-hover); color: var(--dt-text); }
+:where(.dt) .dt-sort-x:disabled { opacity: 0.35; cursor: default; }
 
 /* The reset button in the header's corner, there once the sort or columns differ from the view */
-.dt-more.dt-reset { color: var(--dt-text) !important; }
-.dt-more.dt-reset svg { fill: none; stroke-width: 1.75; }
+:where(.dt) .dt-more.dt-reset { color: var(--dt-text); }
+:where(.dt) .dt-more.dt-reset svg { fill: none; stroke-width: 1.75; }
 
 /* A wide table doesn't need a very wide search box */
-.dt-search { max-width: 420px; }
+:where(.dt) .dt-search { max-width: 420px; }
+
+/* Touch screens: iOS zooms into any field under 16px when it's tapped. Last, and a class and an element, so it wins
+   over each field's own size */
+@media (pointer: coarse) {
+    .dt input, .dt select { font-size: max(16px, 1em); }
+}

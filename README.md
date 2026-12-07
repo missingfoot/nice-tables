@@ -427,7 +427,7 @@ Import `nice-tables/style.css` once. Everything the table looks like comes from 
 | `--dt-hover` | Hovered rows and buttons, the bulk bar, chip labels | `#F4F4EE` | `#161614` |
 | `--dt-active-bg` | The selected view, counts, the toast, solid buttons | `#1A1A18` | `#E8E8E2` |
 | `--dt-active-text` | Text on `--dt-active-bg` | `#F5F5F0` | `#0F0F0E` |
-| `--dt-accent` | The dot on a view with unsaved changes | `#C85A00` | `#E07530` |
+| `--dt-accent` | The dot on a view with unsaved changes, the loading bar (server mode) | `#C85A00` | `#E07530` |
 | `--dt-font` | The font | `system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif` | the same |
 | `--dt-shadow` | The menu's shadow | `0 4px 20px rgba(0, 0, 0, 0.35)` | the same |
 | `--dt-ease` | Fades | `cubic-bezier(0.25, 0.1, 0.25, 1)` | the same |
@@ -463,7 +463,45 @@ Point the tokens at your own variables on `.dt` and `.dt-ftabs`. They then follo
 
 Set them on the elements themselves, not only on an ancestor such as `:root`: the table declares its defaults on `.dt`, which would cover a value it would otherwise inherit. The checkbox tick is an image with its colour written in, so if `--dt-text` turns light, set `--dt-tick` and `--dt-dash` to versions drawn in your background colour (copy them from the stylesheet and change the `stroke`).
 
-The table has a fixed height of 600px, so filter chips and the selection bar take room from the rows rather than making the box jump. Change it with `.dt { height: … }`. Every class starts with `dt-`, and the stylesheet carries a small reset of its own (margins, padding, box sizing, button styles) so most page styles don't leak in.
+With Tailwind (v4), whose theme colours are custom properties already:
+
+```css
+.dt, .dt-ftabs {
+  --dt-bg: var(--color-white);
+  --dt-text: var(--color-zinc-900);
+  --dt-text-dim: var(--color-zinc-500);
+  --dt-border: var(--color-zinc-200);
+  --dt-hover: var(--color-zinc-50);
+  --dt-active-bg: var(--color-zinc-900);
+  --dt-active-text: var(--color-white);
+  --dt-accent: var(--color-orange-600);
+  --dt-font: var(--font-sans);
+}
+```
+
+The table has a fixed height of 600px, so filter chips and the selection bar take room from the rows rather than making the box jump. Change it with `.dt { height: … }`.
+
+### Overriding styles
+
+Every class starts with `dt-`, and most of the table's rules count as a single class (some add an element, like `.dt-table td`): the table's own class is wrapped in `:where()`, which adds nothing. So a rule of yours with the same selector, loaded after `nice-tables/style.css`, wins without `!important`:
+
+```css
+.dt-badge { border-radius: 2px; }
+.dt-opt { height: 40px; }
+.dt-btn { border-radius: 4px; }
+```
+
+A few rules for states go a little higher, like `.dt-opt.is-on` or `.dt[data-density="compact"] .dt-avatar`: match them in the same way to change those states (`.dt-view.is-active { … }`).
+
+To find a part's class, inspect it in the browser. The parts are named for what they are: `.dt-bar`, `.dt-search`, `.dt-btn`, `.dt-chip`, `.dt-table`, `.dt-name`, `.dt-check`, `.dt-avatar`, `.dt-badge`, `.dt-more`, `.dt-bulk`, `.dt-list` (cards), `.dt-foot`, `.dt-view`, `.dt-page`, `.dt-menu`, `.dt-opt` and so on.
+
+### Page styles don't get in
+
+The table holds up on pages that style bare elements, like `button { background: hotpink; padding: 20px }`, `* { line-height: 2 }`, `ul, li { list-style: disc; margin: 1em }`, `table, th, td { border: 2px solid blue }`, `svg { width: 40px }` or a CSS reset such as Tailwind's. It carries a reset of its own for everything inside `.dt` and `.dt-ftabs`, with the specificity of one class, which beats any rule for a bare element. And it sets its own type on `.dt` and `.dt-ftabs` (font, size, line height, letter spacing, text transform), so the page's don't carry in. `demo/hostile.html` is the demo on such a page, and the smoke test checks that every part of the table comes out the same as on the plain demo.
+
+The reset doesn't use a cascade layer (`@layer`), on purpose: styles in a layer lose to every style outside one, whatever their specificity, so in a layer the page's bare `button { … }` would beat the table's own button styles.
+
+What does reach the table: inherited things set on `.dt` itself by your own rules (that's how you theme it), and anything you put inside a cell or a card. The reset applies to your cell content too (no margins, plain buttons and links), so style it with your own classes.
 
 ## Server mode
 

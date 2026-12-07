@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nice-tables demo, on a hostile page</title>
+  <style>
+    :root { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    body { margin: 0; padding: 32px 16px 64px; background: #FDFDF9; color: #1A1A18; font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    [data-theme="dark"] body { background: #0F0F0E; color: #E8E8E2; }
+    main { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 500; }
+    h2 { margin: 48px 0 12px; font-size: 18px; font-weight: 500; }
+    p { margin: 0 0 16px; color: #6F6F67; }
+    [data-theme="dark"] p { color: #8C8C85; }
+    .theme { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #F4F4EE; }
+    [data-theme="dark"] .theme { background: #161614; }
+    .theme button { height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+    .theme button[aria-pressed="true"] { background: #FDFDF9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+    [data-theme="dark"] .theme button[aria-pressed="true"] { background: #0F0F0E; }
+    /* The demo's own cell: a score from 1 to 5 as numbered steps */
+    .score { display: inline-flex; gap: 2px; vertical-align: middle; }
+    .score span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dt-text-dim); background: var(--dt-hover); }
+    .score span.on { background: var(--dt-active-bg); color: var(--dt-active-text); }
+    /* The control demo's buttons and readouts */
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+    .controls button { height: 32px; padding: 0 12px; border: 1px solid #D0D0C8; border-radius: 8px; background: none; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+    [data-theme="dark"] .controls button { border-color: #2A2A28; }
+    .readout { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: #F4F4EE; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+    [data-theme="dark"] .readout { background: #161614; }
+    /* The projects' own card */
+    .project-card { display: grid; gap: 4px; }
+    .project-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .project-card-top strong { font-weight: 500; }
+    .project-card-sub { font-size: 13px; color: var(--dt-text-dim); }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>nice-tables, on a hostile page</h1>
+      <div class="theme" role="group" aria-label="Theme">
+        <button type="button" data-theme-pick="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+      </div>
+    </header>
+
+    <h2>One table</h2>
+    <p>mountTable() with the referrals example.</p>
+    <div id="single"></div>
+
+    <h2>Folder tabs</h2>
+    <p>mountTableTabs(): two datasets, each loaded the first time its tab is picked.</p>
+    <div id="tabs"></div>
+
+    <h2>Control from the app</h2>
+    <p>The page drives the table through its instance (setState, setSelection, setRows), and hears about changes through onStateChange, onSelectionChange and onRowClick. Saved views are kept in this browser with onViewsChange and come back as initialViews. Mark booked waits a moment (an async apply); Send letter always fails.</p>
+    <div class="controls">
+      <button type="button" data-control="urgent">Show urgent, oldest first</button>
+      <button type="button" data-control="select">Select the first three</button>
+      <button type="button" data-control="clear">Clear selection</button>
+      <button type="button" data-control="add">Add a referral</button>
+      <button type="button" data-control="reset">Reset</button>
+      <button type="button" data-control="forget">Forget saved views</button>
+    </div>
+    <div id="control"></div>
+    <pre class="readout" id="control-readout">Change something in the table.</pre>
+
+    <h2>Server mode</h2>
+    <p>50,000 referrals on a pretend server that takes a moment to answer. The table sends it the search, filters, dates, sort and page, and shows the page it gets back; a newer query cancels an older one. The practice filter's values are fetched when first needed. Export offers the page on show, or hands the query to the app to export the whole view on the server.</p>
+    <div class="controls">
+      <label><input type="checkbox" data-server-fail /> Make the server fail</label>
+    </div>
+    <div id="server"></div>
+    <pre class="readout" id="server-readout">Waiting for the server.</pre>
+
+    <h2>Custom cells</h2>
+    <p>Built-in cells (money, progress, stars, tags, yes or no, links), a custom score cell, and a Health column worked out from other values that still sorts, filters, searches and exports.</p>
+    <div id="cells"></div>
+
+    <h2>Avatars and images</h2>
+    <p>Portrait covers as avatars (ratio 2/3), kept in the compact density at a smaller size, with initials for books that have no cover or whose cover fails to load; and each author's picture in a column of its own.</p>
+    <div id="avatars"></div>
+
+    <h2>Settings</h2>
+    <p>The tasks again with German dates (locale "de-DE"), some labels reworded, and 10 rows a page with a choice of 10, 25 or 50 in the pages menu.</p>
+    <div id="settings"></div>
+
+    <h2>React</h2>
+    <p>The same, through &lt;DataTable&gt; and &lt;DataTableTabs&gt; from nice-tables/react.</p>
+    <div id="react"></div>
+  </main>
+  <script type="module" src="./main.ts"></script>
+  <!-- The same demo under a page that styles bare elements as badly as it can, loaded after the table's styles.
+       The tables should look exactly as they do on index.html (the smoke test compares them) -->
+  <style>
+    button { background: hotpink; color: white; padding: 20px; border-radius: 0; text-transform: uppercase; }
+    a { color: red; text-decoration: underline; }
+    input, select { border: 3px solid red; height: 60px; }
+    * { letter-spacing: 1px; line-height: 2; }
+    ul, li { list-style: disc; margin: 1em; padding: 1em; }
+    p { margin: 2em; }
+    table, th, td { border: 2px solid blue; padding: 10px; }
+    svg { width: 40px; height: 40px; }
+    body { font: 20px serif; }
+    img { border: 4px solid green; }
+  </style>
+</body>
+</html>

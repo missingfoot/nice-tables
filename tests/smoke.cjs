@@ -569,6 +569,101 @@ async function until(fn, ms = 3000) {
     expect(tabBg === 'rgb(15, 15, 14)', `selected tab was ${tabBg}`);
   });
 
+  console.log('Styles on a hostile page');
+  // hostile.html is the demo under global styles for bare elements (button, a, input, *, ul, p, table, svg, body, img).
+  // The tables must come out the same as on index.html, element for element
+  const measure = async (file, act) => {
+    const p = await context.newPage();
+    await p.goto(base + file);
+    await p.locator('#single [data-dt-body] tr').first().waitFor();
+    await act(p);
+    await p.waitForTimeout(250);
+    const out = await p.evaluate(() => {
+      const root = document.querySelector('#single .dt');
+      const at = root.getBoundingClientRect();
+      const props = ['display', 'width', 'height', 'margin', 'padding', 'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius', 'background-color', 'color', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-transform', 'text-decoration-line', 'list-style-type', 'box-shadow'];
+      const all = {};
+      [root, ...root.querySelectorAll('*')].forEach((e, i) => {
+        const c = getComputedStyle(e);
+        const r = e.getBoundingClientRect();
+        // Where it sits in the table and its size (hidden ones have no place to compare)
+        const box = r.width || r.height ? `${Math.round(r.x - at.x)},${Math.round(r.y - at.y)},${Math.round(r.width)}x${Math.round(r.height)}` : 'none';
+        all[`${i} ${e.tagName.toLowerCase()}.${e.getAttribute('class') ?? ''}`] = `${props.map((k) => `${k}:${c.getPropertyValue(k)}`).join(';')};box:${box}`;
+      });
+      // The named parts, for a readable message
+      const css = (sel, ...ks) => { const e = root.querySelector(sel); if (!e) return `${sel}: none`; const c = getComputedStyle(e); const r = e.getBoundingClientRect(); return `${sel} ${ks.map((k) => `${k}=${k === 'box' ? `${Math.round(r.width)}x${Math.round(r.height)}` : c.getPropertyValue(k)}`).join(' ')}`; };
+      const named = [
+        css('.dt-btn', 'height', 'background-color', 'padding', 'text-transform', 'color'),
+        css('[data-dt-search]', 'height', 'border-top', 'box'),
+        css('.dt-table th', 'padding', 'border-top', 'border-left', 'border-bottom', 'box'),
+        css('.dt-table td', 'padding', 'border-top', 'border-left', 'border-bottom', 'box'),
+        css('.dt-menu:not([hidden]) .dt-opt', 'height', 'padding', 'display', 'margin', 'list-style-type', 'box'),
+        css('.dt-btn svg', 'width', 'height'),
+        css('.dt-chip', 'box'),
+        css('[data-dt-body] tr', 'box'),
+        css('.dt-list li', 'margin', 'padding', 'list-style-type', 'box'),
+        css('.dt-empty', 'margin'),
+      ];
+      return { all, named };
+    });
+    await p.close();
+    return out;
+  };
+  const same = async (label, act) => {
+    const a = await measure('index.html', act), b = await measure('hostile.html', act);
+    const named = a.named.map((x, i) => (x === b.named[i] ? '' : `${x} | hostile: ${b.named[i].split(' ').slice(1).join(' ')}`)).filter(Boolean);
+    expect(!named.length, `${label}: ${named[0]}`);
+    const keys = Object.keys(a.all);
+    expect(keys.length === Object.keys(b.all).length, `${label}: ${keys.length} elements vs ${Object.keys(b.all).length}`);
+    const off = keys.filter((k) => a.all[k] !== b.all[k]);
+    expect(!off.length, `${label}: ${off.length} elements differ, first ${off[0]}: ${a.all[off[0]]} | hostile: ${b.all[off[0]]}`);
+  };
+  await check('the table matches the plain demo: the bar, the search, headers, cells, icons and rows', () => same('rows', async () => {}));
+  await check('a menu matches (Filters, then a filter\'s values)', () => same('menu', async (p) => {
+    await p.click('#single [data-dt-open="filters"]');
+    await p.click('#single [data-dt-cat="status"]');
+  }));
+  await check('chips and the selection bar match', () => same('chips', async (p) => {
+    await p.click('#single [data-dt-open="filters"]');
+    await p.click('#single [data-dt-cat="status"]');
+    await p.click('#single [data-dt-toggle]');
+    await p.keyboard.press('Escape');
+    await p.click('#single [data-dt-body] [data-dt-select]');
+  }));
+  await check('cards match', () => same('cards', async (p) => {
+    await p.click('#single [data-dt-open="view"]');
+    await p.click('#single [data-dt-layout="cards"]');
+    await p.keyboard.press('Escape');
+  }));
+  await check('the View menu and an empty search match', () => same('view', async (p) => {
+    await p.fill('#single [data-dt-search]', 'zzz');
+    await p.waitForTimeout(250);
+    await p.click('#single [data-dt-open="view"]');
+  }));
+  await check('a class of your own, loaded after the package, overrides without !important; so do tokens on .dt', async () => {
+    const p = await context.newPage();
+    await p.goto(base + 'hostile.html');
+    await p.locator('#single .dt-badge').first().waitFor();
+    const before = await p.locator('#single .dt-badge').first().evaluate((e) => getComputedStyle(e).borderRadius);
+    expect(before === '999px', `badge radius was ${before}`);
+    await p.addStyleTag({ content: '.dt-badge { border-radius: 2px } .dt-opt { height: 40px } .dt { --dt-border: rgb(255, 0, 0); --dt-accent: rgb(0, 0, 255) }' });
+    const radius = await p.locator('#single .dt-badge').first().evaluate((e) => getComputedStyle(e).borderRadius);
+    expect(radius === '2px', `badge radius ${radius}`);
+    const border = await p.locator('#single .dt').evaluate((e) => getComputedStyle(e).borderTopColor);
+    expect(border === 'rgb(255, 0, 0)', `table border ${border}`);
+    const line = await p.locator('#single [data-dt-body] td').first().evaluate((e) => getComputedStyle(e).borderBottomColor);
+    expect(line === 'rgb(255, 0, 0)', `row line ${line}`);
+    await p.click('#single [data-dt-open="view"]');
+    const opt = await p.locator('#single [data-dt-menu] .dt-opt').first().evaluate((e) => e.offsetHeight);
+    expect(opt === 40, `menu item height ${opt}`);
+    await p.close();
+  });
+  await check('the stylesheet has no !important and no @layer', async () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'dist', 'style.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(!css.includes('!important'), 'found !important');
+    expect(!css.includes('@layer'), 'found @layer');
+  });
+
   console.log('Package');
   await check('html`` escapes values and nests; links refuse javascript:', async () => {
     const m = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'dist', 'index.js')).href);
