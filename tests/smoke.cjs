@@ -1556,6 +1556,85 @@ async function until(fn, ms = 3000) {
     `);
     expect(!got.error && got.out === '' && got.logged.warn.some((w) => w.includes("rows' length couldn't be read")), `${got.out} ${got.logged.warn.join(' | ')}`);
   });
+  await check('filter search boxes show labels with quotes and ampersands as they are (escaped once)', async () => {
+    const got = await small('Labels', `() => [{ id: 1, name: 'A', o: 'x' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'o', label: "Owner's team" }], filters: [{ key: 'o', label: "Owner's team", options: ['x'] }], labels: { searchFilters: 'R&D filters' } }`, `
+      el.querySelector('[data-dt-open="filters"]').click();
+      const top = el.querySelector('[data-dt-menu] [data-dt-filter-search]');
+      const out = { top: top && top.placeholder + '|' + top.getAttribute('aria-label') };
+      el.querySelector('[data-dt-menu] [data-dt-cat="o"]').click();
+      const sub = el.querySelector('[data-dt-menu] [data-dt-sub-search]');
+      out.sub = sub && sub.placeholder + '|' + sub.getAttribute('aria-label');
+      return out;
+    `);
+    expect(!got.error && got.out.top === 'R&D filters|R&D filters' && /owner's team/i.test(got.out.sub) && !/&#39;|&amp;/.test(got.out.sub), `${JSON.stringify(got.out)} ${got.error ?? ''}`);
+  });
+  await check('keys and ids with quotes work through the column menu, filter chips and actions', async () => {
+    const before = errors.length;
+    const got = await small('Quoted keys', `() => [{ id: 1, name: 'A', ['q"\\'k']: 'x' }, { id: 2, name: 'B', ['q"\\'k']: 'y' }]`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'q"\\'k', label: 'Q' }, { key: 'n2', label: 'N2' }], filters: [{ key: 'q"\\'k', label: 'Q', options: ['x', 'y'] }],
+         actions: [{ id: 'a"\\'b', label: 'Go', icon: 'check', apply: () => { window.__quoted = (window.__quoted || 0) + 1; }, done: () => 'done' }] }`, `
+      const K = 'q"\\'k', A = 'a"\\'b';
+      const menuOpen = () => !el.querySelector('[data-dt-menu]').hidden;
+      const col = () => el.querySelector('[data-dt-col-menu="' + CSS.escape(K) + '"]');
+      const out = {};
+      try {
+        t.setState({ widths: { [K]: 120 } });
+        col().click(); el.querySelector('[data-dt-menu] [data-dt-col-sort="1"]').click(); out.sort = menuOpen() && t.getState().sort[0].key === K;
+        t.setState({ sort: [{ key: 'name', dir: 1 }] }); col().click(); el.querySelector('[data-dt-menu] [data-dt-col-sort-add]').click(); out.add = menuOpen() && t.getState().sort.length === 2;
+        el.querySelector('[data-dt-menu] [data-dt-col-move="1"]').click(); out.move = menuOpen();
+        el.querySelector('[data-dt-menu] [data-dt-col-width]')?.click(); out.width = menuOpen() && !t.getState().widths?.[K];
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        t.setState({ filters: { [K]: ['x'] } });
+        el.querySelector('[data-dt-chip="' + CSS.escape(K) + '"]').click();
+        el.querySelector('[data-dt-menu] [data-dt-toggle][data-value="y"]').click(); out.chip = menuOpen();
+        const op = el.querySelector('[data-dt-menu] [data-dt-op]'); op.value = 'not'; op.dispatchEvent(new Event('change', { bubbles: true })); out.op = menuOpen();
+        t.setState({ filters: {} });
+        el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+        el.querySelector('[data-dt-menu] [data-dt-do="' + CSS.escape(A) + '"]').click();
+        await new Promise((d) => setTimeout(d, 50));
+        t.setSelection([1, 2]);
+        el.querySelector('[data-dt-bulk-do="' + CSS.escape(A) + '"]').click();
+        await new Promise((d) => setTimeout(d, 50));
+        out.ran = window.__quoted;
+        return out;
+      } finally { delete window.__quoted; }
+    `);
+    expect(!got.error && errors.length === before, `error: ${got.error} | uncaught: ${errors.slice(before).join(' | ')}`);
+    const o = got.out;
+    expect(o.sort && o.add && o.move && o.width && o.chip && o.op && o.ran === 2, JSON.stringify(o));
+  });
+  await check('rows with an absurd length (Infinity) count as unreadable, and a sparse list gives no warning', async () => {
+    const got = await small('Lengths', `() => [{ id: 1, name: 'A' }]`, '{}', `
+      t.setRows(new Proxy([{ id: 1, name: 'A' }], { get(o, p) { return p === 'length' ? Infinity : o[p]; } }));
+      const inf = ids();
+      t.setRows([{ id: 1, name: 'A' }, , { id: 3, name: 'C' }]);
+      return { inf, sparse: ids() };
+    `);
+    expect(!got.error && got.out.inf === '' && got.out.sparse === '1,3', `${JSON.stringify(got.out)} ${got.error ?? ''}`);
+    const w = got.logged.warn;
+    expect(w.filter((x) => x.includes("rows' length couldn't be read")).length === 1 && !w.some((x) => x.includes('left out')), w.join(' | '));
+  });
+  await check('messages say what the table does instead: filterValue, format, the date check and the last message', async () => {
+    const got = await small('Phrases', `() => { const r = { id: 1, name: 'A', f: 'x' }; Object.defineProperty(r, 'at', { enumerable: true, get() { throw new Error('at'); } }); return [r]; }`,
+      `{ columns: [{ key: 'name', label: 'Name' }, { key: 'f', label: 'F', filterValue: () => { throw new Error('fv'); }, format: () => { throw new Error('fmt'); } }, { key: 'at', label: 'At', type: 'date' }], search: ['name'],
+         labels: { actionDone: () => { throw new Error('l'); }, count: () => { throw new Error('c'); } },
+         actions: [{ id: 'go', label: { toString() { if (window.__spoil) throw new Error('label'); return 'Go'; } }, icon: 'check', apply: () => { window.__spoil = true; }, done: () => { throw new Error('d'); } }] }`, `
+      try {
+      t.setState({ filters: { f: { op: 'has', text: 'x' } } });
+      t.setState({ filters: {} });
+      el.querySelector('[data-dt-body] [data-dt-row="1"]').click();
+      el.querySelector('[data-dt-menu] [data-dt-do="go"]').click();
+      await new Promise((d) => setTimeout(d, 50));
+      return el.querySelector('[data-dt-toast]').textContent;
+      } finally { delete window.__spoil; }
+    `);
+    const e = got.logged.error;
+    const has = (s) => e.some((x) => x.includes(s));
+    const bad = [!has('filterValue hook for column "f" threw; using empty text instead') && 'filterValue', !has('reading "at" for the date check threw; counting it as not a date instead') && 'date check',
+      !has("the default actionDone message threw; using the row's name or count instead") && 'last message'].filter(Boolean);
+    expect(!got.error && !bad.length && got.out === 'A', `${bad.join(', ')} | toast ${got.out} | ${got.error ?? ''} | ${e.join(' | ')}`);
+  });
   await check('a dots filter with the option "constructor" gets the grey dot', async () => {
     const got = await small('Dots', `() => [{ id: 1, name: 'A', s: 'constructor' }, { id: 2, name: 'B', s: 'High' }]`,
       `{ columns: [{ key: 'name', label: 'Name' }, { key: 's', label: 'S', type: 'badge' }], filters: [{ key: 's', label: 'S', options: ['constructor', 'High'], dots: true }], tone: { High: 'red' } }`, `

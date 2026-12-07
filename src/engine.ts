@@ -303,7 +303,7 @@ export function rowKey(r: unknown): string | null { return idOf(r)?.key ?? null;
  *  'unreadable' for an array whose length can't be read (a Proxy that throws) */
 function lengthOf(list: unknown): number | 'not an array' | 'unreadable' {
   try { if (!Array.isArray(list)) return 'not an array'; } catch { return 'unreadable'; }   // a revoked Proxy
-  try { const n = list.length; return typeof n === 'number' && n >= 0 ? n : 'unreadable'; } catch { return 'unreadable'; }
+  try { const n = list.length; return Number.isSafeInteger(n) && n >= 0 ? n : 'unreadable'; } catch { return 'unreadable'; }
 }
 const sizeOf = (list: unknown) => { const n = lengthOf(list); return typeof n === 'number' ? n : 0; };
 
@@ -416,7 +416,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       const seen = new Set<'ms' | 'not'>();
       for (let i = 0, found = 0; i < live.length && i < 5000 && found < 200 && seen.size < left.length; i++) {
         // A getter that throws (logged once) counts as a value that isn't a date
-        const v = read(live[i], key, unreadable);
+        let v: unknown;
+        try { v = live[i][key]; } catch (err) { v = guard(`reading "${key}" for the date check`, () => { throw err; }, unreadable, 'counting it as not a date'); }
         if (v === unreadable) { found++; if (left.includes('not')) seen.add('not'); continue; }
         if (v === null || v === undefined || v === '') continue;
         found++;
@@ -457,7 +458,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     if (length === 'unreadable' && !warnedLength) { warnedLength = true; console.warn("nice-tables: rows' length couldn't be read (see README: Rows)"); }
     for (let i = 0, n = typeof length === 'number' ? length : 0; i < n; i++) {
       let r: Row | undefined;
-      try { r = rows[i]; } catch { left++; continue; }
+      // A hole in a sparse list isn't a row (and isn't worth a warning)
+      try { if (!(i in rows)) continue; r = rows[i]; } catch { left++; continue; }
       let k: string | null;
       if (keys) k = keys[i];   // a server page as its answer was checked: its ids aren't read again
       else if (source) {
@@ -671,7 +673,6 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return [...frozen, ...shown.filter((c) => !state.frozen.includes(c.key))];
   };
 
-  // Only the config's own keys: 'constructor' or 'toString' isn't a tone
   // A value's tone: a string from the tone map, else grey (so 'constructor' or 'toString', which find built-ins, are grey)
   const toneOf = (v: string) => {
     let t: unknown;
@@ -739,7 +740,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     return fn;
   };
   // The app's searchValue, filterValue, sortValue and format hooks, guarded like renderers
-  const insteadOf: Record<string, string> = { sortValue: 'sorting the row last', filterValue: 'matching nothing', searchValue: 'finding nothing', format: 'showing nothing' };
+  const insteadOf: Record<string, string> = { sortValue: 'sorting the row last', filterValue: 'using empty text', searchValue: 'finding nothing', format: 'using empty text for search and filters' };
   const hooked = <T,>(c: Column, name: string, fn: () => T, fallback: T): T => guard(() => `the ${name} hook for column "${c.key}"`, fn, fallback, insteadOf[name] ?? 'giving nothing');
   const dashHtml = '<span class="dt-dim">–</span>';
   const show = (c: Column, r: Row) => {
@@ -941,7 +942,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       // A sortValue that throws is nothing to sort by: the row goes last. Whatever it gives is used as in 0.2.0
       const failed = {};
       const own = (r: Row) => { const x = hooked(col!, 'sortValue', () => col!.sortValue!(r), failed as string | number); return x === failed ? null : sortKey(x); };
-      // A rank is looked up by the value's text (String, as in 0.2.0), among the rank's own keys only
+      // A rank is looked up by the value's text (String, as in 0.2.0); only a number counts, so a built-in such as
+      // 'constructor' (a function) ranks 99
       const ranked = (v: Value) => { let n: unknown; try { n = rank![String(v)]; } catch { return null; } return typeof n === 'number' ? n : 99; };
       return { dir, val: (r: Row) => comparable(col?.sortValue ? own(r) : (() => { const v = read(r, key); return missing(v) ? null : rank ? ranked(v) : isDateCol(key) ? dateSort(v, key) : sortKey(sortable(v)); })()) };
     });
@@ -1220,7 +1222,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     try {
       const said = guard(`the done hook of action "${a.id}"`, () => `${who} ${a.done(option)}`, null, 'using a plain message')
         ?? guard('the actionDone label', () => `${(L.actionDone ?? defaultLabels.actionDone!)(a.label, who)}`, null, 'using the default message')
-        ?? guard('the default actionDone message', () => `${defaultLabels.actionDone!(a.label, who)}`, who, 'using the count');
+        ?? guard('the default actionDone message', () => `${defaultLabels.actionDone!(a.label, who)}`, who, "using the row's name or count");
       say(said);
     } finally {
       if (source && (a.apply || a.removes)) load(true);
@@ -1427,7 +1429,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const cats = [...filterDefs.map((f) => ({ key: f.key, label: f.label, n: isOn(state.filters[f.key]) ? (condOf(f.key).op === 'is' || condOf(f.key).op === 'not' ? condOf(f.key).values.length : 1) : 0 })), ...(config.date ? [{ key: dateKey, label: config.date.label, n: dateRange(state.dates) ? 1 : 0 }] : [])]
       .filter((c) => !term || c.label.toLowerCase().includes(term));
     const opts = term ? filterDefs.flatMap((f) => (optionsOf(f) ?? []).filter((o) => o.toLowerCase().includes(term)).map((o) => ({ f, o }))) : [];
-    return `${searchBox('data-dt-filter-search', esc(L.searchFilters), q)}
+    return `${searchBox('data-dt-filter-search', L.searchFilters, q)}
       <div class="dt-menu-list" data-dt-filter-list>
         ${cats.map((c) => `<button type="button" class="dt-opt" data-dt-cat="${esc(c.key)}"><span>${c.label}</span>${c.n ? `<span class="dt-count">${c.n}</span>` : ''}${icon.right}</button>`).join('')}
         ${opts.length ? `<p class="dt-menu-heading">${esc(L.values)}</p>${opts.map(({ f, o }) => optionRow(f, o)).join('')}` : ''}
@@ -1454,7 +1456,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const picking = c.op === 'is' || c.op === 'not';
     return `${fromChip ? `<p class="dt-menu-heading">${esc(label)}</p>` : back(esc(label))}
       <div class="dt-cond"><select data-dt-op="${esc(key)}" aria-label="${esc(L.condition(label))}">${ops.map((o) => `<option value="${o}"${o === c.op ? ' selected' : ''}>${opNames[o]}</option>`).join('')}</select></div>
-      ${picking && f ? `${searchBox('data-dt-sub-search', esc(L.searchValues(f.label)), q)}${subList(f, q)}` : ''}
+      ${picking && f ? `${searchBox('data-dt-sub-search', L.searchValues(f.label), q)}${subList(f, q)}` : ''}
       ${!picking ? `<div class="dt-menu-search"><input type="search" placeholder="${esc(L.typeText)}" aria-label="${esc(label)} ${opNames[c.op]}" data-dt-text="${esc(key)}" value="${esc(c.text)}" autocomplete="off" />${clearX}</div>` : ''}
       ${isOn(state.filters[key]) ? removeRow(key) : ''}`;
   }
@@ -1856,11 +1858,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const op = c.op === 'not' ? 'not' : 'is';
         state.filters[key] = { op, text: '', values: c.values.includes(v) ? c.values.filter((x) => x !== v) : [...c.values, v] };
       });
-      if (current?.kind === 'sub' && current.chip) reanchor(`[data-dt-chip="${key}"]`);
+      if (current?.kind === 'sub' && current.chip) reanchor(`[data-dt-chip="${CSS.escape(key)}"]`);
     } else if ((el = hit('[data-dt-preset]'))) {
       const id = el.dataset.dtPreset!;
       change(() => { state.dates = { preset: state.dates.preset === id ? '' : id, from: '', to: '' }; });
-      if (current?.kind === 'dates' && current.chip) reanchor(`[data-dt-chip="${dateKey}"]`);
+      if (current?.kind === 'dates' && current.chip) reanchor(`[data-dt-chip="${CSS.escape(dateKey)}"]`);
     } else if ((el = hit('[data-dt-chip]'))) {
       const key = el.dataset.dtChip!;
       open(el, key === dateKey ? { kind: 'dates', chip: true } : { kind: 'sub', key, chip: true }, keyboard);
@@ -1923,15 +1925,15 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     } else if ((el = hit('[data-dt-col-sort]')) && current?.kind === 'column') {
       const { key } = current;
       change(() => { state.sort = [{ key, dir: Number(el!.dataset.dtColSort) as 1 | -1 }]; });
-      reanchor(`[data-dt-col-menu="${key}"]`);
+      reanchor(`[data-dt-col-menu="${CSS.escape(key)}"]`);
     } else if (hit('[data-dt-col-sort-add]') && current?.kind === 'column') {
       const { key } = current;
       change(() => { state.sort = [...state.sort, { key, dir: 1 }]; });
-      reanchor(`[data-dt-col-menu="${key}"]`);
+      reanchor(`[data-dt-col-menu="${CSS.escape(key)}"]`);
     } else if (hit('[data-dt-col-sort-remove]') && current?.kind === 'column') {
       const { key } = current;
       change(() => { state.sort = state.sort.filter((x) => x.key !== key); });
-      reanchor(`[data-dt-col-menu="${key}"]`);
+      reanchor(`[data-dt-col-menu="${CSS.escape(key)}"]`);
     } else if (hit('[data-dt-col-filter]') && current?.kind === 'column') {
       const { key } = current;
       current = key === dateKey && config.date ? { kind: 'dates', chip: false, fromColumn: true } : { kind: 'sub', key, chip: false, fromColumn: true };
@@ -1948,7 +1950,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
           const a = list.indexOf(key), b = list.indexOf(other);
           [list[a], list[b]] = [list[b], list[a]];
         });
-        reanchor(`[data-dt-col-menu="${key}"]`);
+        reanchor(`[data-dt-col-menu="${CSS.escape(key)}"]`);
       }
     } else if (hit('[data-dt-col-freeze]') && current?.kind === 'column') {
       // Freezing moves the column somewhere else entirely, so close the menu rather than have it jump after it
@@ -1958,7 +1960,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     } else if (hit('[data-dt-col-width]') && current?.kind === 'column') {
       const { key } = current;
       change(() => { delete state.widths[key]; });
-      reanchor(`[data-dt-col-menu="${key}"]`);
+      reanchor(`[data-dt-col-menu="${CSS.escape(key)}"]`);
     } else if (hit('[data-dt-col-hide]') && current?.kind === 'column') {
       const { key } = current;
       closeMenu();
@@ -2082,7 +2084,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       const key = t.dataset.dtOp!;
       const c = condOf(key);
       change(() => { state.filters[key] = { ...c, op: t.value as Op }; });
-      if (current?.kind === 'sub' && current.chip) reanchor(`[data-dt-chip="${key}"]`);
+      if (current?.kind === 'sub' && current.chip) reanchor(`[data-dt-chip="${CSS.escape(key)}"]`);
       focusSearch();
       return;
     }
