@@ -281,6 +281,22 @@ async function until(fn, ms = 3000) {
     expect(!(await ctl.locator('[data-dt-bulk-do="letter"]').evaluate((b) => b.disabled)), 'buttons still off afterwards');
     await ctl.locator('[data-dt-deselect]').click();
   });
+  await check('a row menu opened while an action runs has its items back on when it ends', async () => {
+    await button('reset').click();
+    await ctl.locator('[data-dt-body] [data-dt-select]').nth(6).check();
+    await ctl.locator('[data-dt-bulk-do="booked"]').click();
+    await ctl.locator('[data-dt-body] [data-dt-row]').nth(2).click();
+    const item = page.locator('#control [data-dt-menu] [data-dt-do="letter"]');
+    const during = await item.evaluate((b) => b.disabled);
+    await page.waitForFunction(() => !document.querySelector('#control [data-dt-bulk-do="letter"]')?.disabled, null, { timeout: 3000 });
+    const open = await item.count();
+    const after = open ? await item.evaluate((b) => b.disabled) : null;
+    await page.keyboard.press('Escape');
+    await ctl.locator('[data-dt-deselect]').click();
+    expect(during, 'not off during the action');
+    expect(open === 1, 'the menu closed');
+    expect(after === false, 'still off after the action');
+  });
   await check('after refresh(), the selection and actions get the rows\' current objects', async () => {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
@@ -506,6 +522,33 @@ async function until(fn, ms = 3000) {
     await srv.locator('[data-dt-bulk-do="archive"]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '1–25 of 49998', null, { timeout: 5000 });
     expect(await srv.locator('[data-dt-bulk]').isHidden(), 'removed rows still selected');
+  });
+  await check('aria-busy stays on while an action or a load is under way, whichever ends first', async () => {
+    await srv.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    const gaps = await page.evaluate(async () => {
+      const t = document.querySelector('#server .dt');
+      const out = [];
+      let watching = true;
+      (function tick() {
+        if (!watching) return;
+        const acting = !!t.querySelector('[data-dt-bulk-do="book"]')?.disabled;
+        const loading = t.hasAttribute('data-loading');
+        if ((acting || loading) && !t.hasAttribute('aria-busy')) out.push(acting ? 'action' : 'load');
+        setTimeout(tick, 5);
+      })();
+      // The action takes longer than the load, so the load ends while it runs
+      window.demoTables.source.bookTime = 1200;
+      t.querySelector('[data-dt-bulk-do="book"]').click();
+      await new Promise((r) => setTimeout(r, 20));
+      window.demoTables.server.setState({ page: 1 });   // a load while the action runs
+      await new Promise((r) => setTimeout(r, 2200));
+      watching = false;
+      window.demoTables.source.bookTime = 300;
+      return [...new Set(out)];
+    });
+    await page.evaluate(() => { window.demoTables.server.clearSelection(); window.demoTables.server.setState({ page: 0 }); });
+    await settled();
+    expect(!gaps.length, `no aria-busy while a ${gaps.join(' and ')} was under way`);
   });
   await check('setSelection in server mode keeps ids that aren\'t on the page', async () => {
     const got = await page.evaluate(() => {

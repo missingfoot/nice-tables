@@ -454,6 +454,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const clearSel = () => { selected.clear(); unseen.clear(); };
   // An action is under way (its apply hasn't finished): its buttons are off, and another can't start
   let busy = false;
+  // aria-busy covers both an action under way and (server mode) a page loading, so neither clears the other's
+  const showBusy = () => { if (busy || loader) root.setAttribute('aria-busy', 'true'); else root.removeAttribute('aria-busy'); };
   // Saved views: All, then the config's presets, or the views the app kept (initialViews) in their place
   let views = [{ name: L.all, state: fresh() }, ...(config.initialViews
     ? config.initialViews.map((v) => ({ name: v.name, state: normalise(v.state, fresh()) }))
@@ -842,7 +844,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     closeMenu();
     if (a.apply) {
       busy = true;
-      root.setAttribute('aria-busy', 'true');
+      showBusy();
       render();   // the action buttons show as off while it runs
       try {
         await a.apply(picked, option);
@@ -853,8 +855,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         return;
       } finally {
         busy = false;
-        root.removeAttribute('aria-busy');
-        if (!signal.aborted) render();
+        showBusy();
+        if (!signal.aborted) {
+          render();
+          // A row's menu opened meanwhile has its items off: draw it again with them on
+          if (current?.kind === 'row' || current?.kind === 'choices') draw();
+        }
       }
       if (signal.aborted) return;   // removed while it was busy
     }
@@ -900,11 +906,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     loader?.abort();
     const ask = (loader = new AbortController());
     root.setAttribute('data-loading', '');
-    root.setAttribute('aria-busy', 'true');
+    showBusy();
     const settle = () => {
       if (loader === ask) loader = null;
       root.removeAttribute('data-loading');
-      root.removeAttribute('aria-busy');
+      showBusy();
     };
     let answer: Promise<TablePage>;
     try { answer = Promise.resolve(source!({ ...q, signal: ask.signal })); } catch (err) { answer = Promise.reject(err); }
@@ -1173,7 +1179,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // An action's choices, like who to assign to
   function choicesMenu(a: Action, fromRow?: string) {
     return `${fromRow !== undefined ? back(a.label) : `<p class="dt-menu-heading">${a.label}</p>`}
-      <div class="dt-menu-list">${a.options!.map((o) => `<button type="button" class="dt-opt" data-dt-choose="${esc(o)}"><span>${esc(o)}</span></button>`).join('')}</div>`;
+      <div class="dt-menu-list">${a.options!.map((o) => `<button type="button" class="dt-opt" data-dt-choose="${esc(o)}"${busy ? ' disabled' : ''}><span>${esc(o)}</span></button>`).join('')}</div>`;
   }
 
   // A row's own menu: the same actions as the selection bar, with anything that takes the row away last

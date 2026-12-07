@@ -16,6 +16,8 @@ export const server = {
   malformed: false,
   /** The first row of each answer has a value that throws when drawn (for the tests: a bug in the app, not the source) */
   throwing: false,
+  /** How long Mark booked takes, in ms */
+  bookTime: 300,
   /** Queries asked, and how many of them the table gave up on (aborted) because a newer one came along */
   asked: 0,
   aborted: 0,
@@ -107,7 +109,7 @@ export default function serverReferrals(): TableConfig {
         id: 'book', label: 'Mark booked', icon: 'done', done: () => 'marked booked',
         // The server changes its rows; the table asks for the page again afterwards
         apply: async (rows) => {
-          await wait(300);
+          await wait(server.bookTime);
           const ids = new Set(rows.map((r) => r.id));
           for (const r of data()) if (ids.has(r.id)) r.status = 'Booked';
         },
