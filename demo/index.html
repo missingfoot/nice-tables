@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nice-tables demo</title>
+  <style>
+    :root { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+    body { margin: 0; padding: 32px 16px 64px; background: #FDFDF9; color: #1A1A18; font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+    [data-theme="dark"] body { background: #0F0F0E; color: #E8E8E2; }
+    main { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 22px; font-weight: 500; }
+    h2 { margin: 48px 0 12px; font-size: 18px; font-weight: 500; }
+    p { margin: 0 0 16px; color: #6F6F67; }
+    [data-theme="dark"] p { color: #8C8C85; }
+    .theme { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #F4F4EE; }
+    [data-theme="dark"] .theme { background: #161614; }
+    .theme button { height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+    .theme button[aria-pressed="true"] { background: #FDFDF9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+    [data-theme="dark"] .theme button[aria-pressed="true"] { background: #0F0F0E; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>nice-tables</h1>
+      <div class="theme" role="group" aria-label="Theme">
+        <button type="button" data-theme-pick="light" aria-pressed="true">Light</button>
+        <button type="button" data-theme-pick="dark" aria-pressed="false">Dark</button>
+      </div>
+    </header>
+
+    <h2>One table</h2>
+    <p>mountTable() with the referrals example.</p>
+    <div id="single"></div>
+
+    <h2>Folder tabs</h2>
+    <p>mountTableTabs(): two datasets, each loaded the first time its tab is picked.</p>
+    <div id="tabs"></div>
+
+    <h2>React</h2>
+    <p>The same, through &lt;DataTable&gt; and &lt;DataTableTabs&gt; from nice-tables/react.</p>
+    <div id="react"></div>
+  </main>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
