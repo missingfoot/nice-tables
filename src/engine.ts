@@ -257,8 +257,6 @@ export type TableInstance = {
 const day = 86400000;
 const esc = (s: Value) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 // A day as YYYY-MM-DD (up to the T, so years past 9999 keep their whole date)
-// A date for the CSV: YYYY-MM-DD at UTC midnight, else YYYY-MM-DD HH:mm:ss (UTC)
-const exportDate = (t: number) => formatDate(t, ((t % day) + day) % day === 0 ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss');
 const iso = (t: number) => { const s = new Date(t).toISOString(); return s.slice(0, s.indexOf('T')); };
 const parse = (s: string) => (s ? Date.parse(`${s}T00:00:00Z`) : NaN);
 const copy = <T,>(s: T): T => JSON.parse(JSON.stringify(s));
@@ -316,12 +314,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const f = colOf(key)?.dateFormat;
     try { return f === undefined ? fmt(t) : formatDate(t, f, locale, config.date?.today); } catch { return fmt(t); }
   };
-  // The date filter's chip shows whole dates: the column's dateFormat if it has a day, month and year, the default
-  // ("2 Dec") if it has none, and otherwise 'D MMM YYYY'
+  // The date filter's chip shows whole dates without times: the column's dateFormat if it has a day, month and year
+  // and no time, the default ("2 Dec") if it has none, and otherwise the locale's 'medium' style ("23 Oct 1989")
   const chipDate = (t: number) => {
     const f = dateKey ? colOf(dateKey)?.dateFormat : undefined;
     if (f === undefined) return fmt(t);
-    try { return formatDate(t, showsWholeDate(f) ? f : 'D MMM YYYY', locale); } catch { return fmt(t); }
+    try { return formatDate(t, showsWholeDate(f) ? f : 'medium', locale); } catch { return fmt(t); }
   };
   const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="${esc(L.clearSearch)}">${icon.x}</button>`;
   // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
@@ -329,18 +327,29 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   let byKey = new Map<string, Row>();
   // Bumped whenever the rows change, so what's worked out from them (search text, sort order, results) is redone
   let dataVersion = 0;
-  // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column
-  const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])].filter(Boolean);
-  const warned = new Set<string>();
-  const notDate = (v: unknown) => (typeof v === 'string' && v !== '') || (v !== null && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Date]');
+  // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
+  // Columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on purpose). Each
+  // column is checked once, on the first rows it's given (not on every change of rows)
+  const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])]
+    .filter((k) => k && !columns.some((c) => c.key === k && (c.sortValue || c.filterValue)));
+  const checked = new Set<string>();
+  const notDate = (v: unknown) => {
+    try {
+      return (typeof v === 'string' && v !== '') || (v !== null && typeof v === 'object' && Object.prototype.toString.call(v) !== '[object Date]');
+    } catch { return true; }   // a value that throws when looked at isn't a date
+  };
   const checkDates = () => {
+    if (!rows.length) return;
     for (const key of dateKeys) {
-      if (warned.has(key)) continue;
-      try {
-        if (!rows.some((r) => notDate(r[key]))) continue;
-      } catch { continue; }
-      warned.add(key);
-      console.warn(`nice-tables: column "${key}" has text, not dates; store a timestamp or a Date (see README: Dates)`);
+      if (checked.has(key)) continue;
+      checked.add(key);
+      let bad = false;
+      for (const r of rows) {
+        let v: unknown;
+        try { v = r[key]; } catch { bad = true; break; }
+        if (notDate(v)) { bad = true; break; }
+      }
+      if (bad) console.warn(`nice-tables: column "${key}" has values that aren't dates (text or objects); store a timestamp or a Date (see README: Dates)`);
     }
   };
   const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; checkDates(); };
@@ -1368,18 +1377,28 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), rows.length)}`;
   }
 
-  // The CSV: the columns on show, in their order, with dates as YYYY-MM-DD (YYYY-MM-DD HH:mm:ss with a time) and values as stored
+  // The CSV: the columns on show, in their order, with dates in ISO 8601 and values as stored
   function toCsv(out: Row[]) {
     const cols = visible();
     const field = (v: Value) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const line = (vals: Value[]) => vals.map(field).join(',');
+    // Text a spreadsheet would run as a formula (=, +, -, @, a tab or a carriage return first) gets a ' in front
+    const inert = (s: string) => (/^[=+\-@\t\r]/.test(s) ? `'${s}` : s);
+    const stored = (v: Value): string | number =>
+      typeof v === 'number' ? v : Object.prototype.toString.call(v) === '[object Date]' ? textOfValue(v) : inert(textOfValue(v, '; '));
     const value = (c: Column, r: Row): string | number => {
       const v = r[c.key];
-      if (c.exportValue) return c.exportValue(r);
-      // Dates as YYYY-MM-DD, or YYYY-MM-DD HH:mm:ss with a time, whatever their dateFormat: spreadsheets read those as
-      // dates (and date-times) in every locale
-      if (isDateCol(c.key) && Number.isFinite(dateAt(v, c.key))) return exportDate(dateAt(v, c.key));
-      return typeof v === 'number' ? v : textOfValue(v, '; ');
+      // The app's exportValue; if it throws, the stored value (and the console says so, once)
+      if (c.exportValue) {
+        const failed = {};
+        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, 'the stored value');
+        if (x === failed) return stored(v);
+        return x === null || x === undefined ? '' : typeof x === 'number' ? x : inert(String(x));
+      }
+      // Dates in ISO 8601 (UTC), whatever their dateFormat: YYYY-MM-DD at midnight, else in full, as
+      // 2025-03-01T09:30:00.000Z (Dates in other columns are written the same way)
+      if (isDateCol(c.key) && Number.isFinite(dateAt(v, c.key))) return isoText(dateAt(v, c.key));
+      return stored(v);
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }

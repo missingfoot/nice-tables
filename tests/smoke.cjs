@@ -633,14 +633,14 @@ async function until(fn, ms = 3000) {
     expect(got.corner === '23.10.1989', `corner: ${got.corner}`);
     expect(got.csv.includes('1989-10-23') && got.csv.includes('1989-12-02') && !got.csv.includes('625104000') && !got.csv.includes('23.10.1989'), `csv: ${got.csv}`);
   });
-  await check('the date chip shows whole dates whatever the format; export writes the date column (typed or not) as YYYY-MM-DD[ HH:mm:ss]', async () => {
+  await check('the date chip shows whole dates whatever the format; export writes the date column (typed or not) in ISO 8601', async () => {
     const got = await page.evaluate(() => {
-      const run = (dateFormat) => {
+      const run = (dateFormat, locale = 'en-GB') => {
         const el = document.createElement('div');
         document.body.append(el);
         let csv = '';
         const t = window.demoTables.mountTable(el, {
-          name: 'Chip', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+          name: 'Chip', noun: ['row', 'rows'], title: 'name', layout: 'rows', locale,
           columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', dateFormat }],
           rows: [{ id: 1, name: 'Ada', at: Date.UTC(1989, 9, 23) }, { id: 2, name: 'Bo', at: Date.UTC(1989, 9, 24, 14, 5, 9) }],
           search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
@@ -656,39 +656,113 @@ async function until(fn, ms = 3000) {
           return { chip, csv };
         } finally { t.destroy(); el.remove(); }
       };
-      return { time: run('time'), monthYear: run('monthYear'), ukLong: run('ukLong'), medium: run('medium'), none: run(undefined) };
+      return { time: run('time'), monthYear: run('monthYear'), ukLong: run('ukLong'), medium: run('medium'), none: run(undefined),
+        ukDateTime: run('ukDateTime'), usDateTime: run('usDateTime', 'en-US'), isoDateTime: run('isoDateTime') };
     });
     expect(got.time.chip === '23 Oct 1989 – 30 Oct 1989', `time: ${got.time.chip}`);
     expect(got.monthYear.chip === '23 Oct 1989 – 30 Oct 1989', `monthYear: ${got.monthYear.chip}`);
     expect(got.ukLong.chip === '23 October 1989 – 30 October 1989', `ukLong: ${got.ukLong.chip}`);
     expect(got.medium.chip === '23 Oct 1989 – 30 Oct 1989', `medium: ${got.medium.chip}`);
     expect(got.none.chip === '23 Oct – 30 Oct', `default: ${got.none.chip}`);
-    expect(got.time.csv.includes('Ada,1989-10-23\r\n') && got.time.csv.includes('Bo,1989-10-24 14:05:09'), `csv: ${JSON.stringify(got.time.csv)}`);
+    expect(got.ukDateTime.chip === '23 Oct 1989 – 30 Oct 1989', `ukDateTime: ${got.ukDateTime.chip}`);
+    expect(got.isoDateTime.chip === '23 Oct 1989 – 30 Oct 1989', `isoDateTime: ${got.isoDateTime.chip}`);
+    expect(got.usDateTime.chip === 'Oct 23, 1989 – Oct 30, 1989', `usDateTime (en-US): ${got.usDateTime.chip}`);
+    expect(got.time.csv.includes('Ada,1989-10-23\r\n') && got.time.csv.includes('Bo,1989-10-24T14:05:09.000Z'), `csv: ${JSON.stringify(got.time.csv)}`);
   });
-  await check('a date column holding text or objects warns once per column, not on every change', async () => {
+  await check('a date column holding text or objects warns once per column (a value that throws counts); hooked columns are left alone', async () => {
     const got = await page.evaluate(() => {
       const el = document.createElement('div');
       document.body.append(el);
       const warnings = [];
       const was = console.warn;
       console.warn = (...a) => warnings.push(a.join(' '));
+      let t;
       try {
-        const rows = [{ id: 1, name: 'Ada', at: '2025-03-01', due: { valueOf: () => 0 } }, { id: 2, name: 'Bo', at: Date.UTC(2025, 2, 1), due: new Date(0) }];
-        const t = window.demoTables.mountTable(el, {
+        const revoked = Proxy.revocable({}, {}); revoked.revoke();
+        const throwing = { id: 3, name: 'Cy', at: 0, tbc: 'TBC', due: 0, when: revoked.proxy };   // looking at it throws
+        const rows = [{ id: 1, name: 'Ada', at: '2025-03-01', due: { valueOf: () => 0 }, when: 0, tbc: 'TBC' }, { id: 2, name: 'Bo', at: Date.UTC(2025, 2, 1), due: new Date(0), when: 0, tbc: 0 }, throwing];
+        t = window.demoTables.mountTable(el, {
           name: 'Warn', noun: ['row', 'rows'], title: 'name', layout: 'rows',
-          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At' }, { key: 'due', label: 'Due', type: 'date' }, { key: 'note', label: 'Note' }],
+          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At' }, { key: 'due', label: 'Due', type: 'date' }, { key: 'when', label: 'When', type: 'date' },
+            { key: 'tbc', label: 'TBC', type: 'date', sortValue: (r) => (typeof r.tbc === 'number' ? r.tbc : Infinity) }],
           rows, search: ['name'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
           date: { key: 'at', label: 'At', today: Date.UTC(2026, 0, 1), earliest: Date.UTC(2020, 0, 1) },
         });
-        t.setRows(rows.map((r) => ({ ...r })));
+        t.setRows(rows.slice());
         t.setState({ search: 'a' });
-        t.destroy(); el.remove();
         return warnings;
-      } finally { console.warn = was; }
+      } finally {
+        console.warn = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
     });
-    const at = got.filter((w) => w.includes('column "at" has text, not dates')), due = got.filter((w) => w.includes('column "due"'));
-    expect(at.length === 1 && due.length === 1 && got.length === 2, JSON.stringify(got));
-    expect(at[0] === 'nice-tables: column "at" has text, not dates; store a timestamp or a Date (see README: Dates)', at[0]);
+    const of = (k) => got.filter((w) => w.includes(`column "${k}"`));
+    expect(of('at').length === 1 && of('due').length === 1 && of('when').length === 1 && of('tbc').length === 0 && got.length === 3, JSON.stringify(got));
+    expect(of('at')[0] === 'nice-tables: column "at" has values that aren\'t dates (text or objects); store a timestamp or a Date (see README: Dates)', of('at')[0]);
+  });
+  await check('export: text a spreadsheet would run as a formula is made inert; a throwing exportValue falls back to the value, said once', async () => {
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const errs = [];
+      const was = console.error;
+      console.error = (...a) => errs.push(String(a[0]));
+      let csv = '', t;
+      try {
+        t = window.demoTables.mountTable(el, {
+          name: 'Csv', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+          columns: [{ key: 'name', label: 'Name' }, { key: 'n', label: 'N' }, { key: 'x', label: 'X', exportValue: (r) => { if (r.id === 2) throw new Error('no'); return r.id === 3 ? null : r.x; } }, { key: 'when', label: 'When' }],
+          rows: [{ id: 1, name: '=SUM(A1)', n: -5, x: '@cmd', when: new Date(Date.UTC(-1, 0, 1)) },
+            { id: 2, name: '+1', n: -3, x: '-2', when: 'ok' }, { id: 3, name: '\tTab', n: 0, x: 'y', when: '' }, { id: 4, name: 'Plain', n: 1, x: 'a-b', when: 'x' }],
+          search: ['name'], filters: [], tone: {}, sort: { key: 'n', dir: 1 }, views: [], actions: [], card: {},
+          onExport: (text) => { csv = text; },
+        });
+        el.querySelector('[data-dt-open="export"]').click();
+        el.querySelector('[data-dt-export="view"]')?.click();
+        return { lines: csv.split('\r\n'), errs };
+      } finally {
+        console.error = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    const [, a, b, c, d] = got.lines;
+    expect(a === "'=SUM(A1),-5,'@cmd,-000001-01-01", `row 1: ${a}`);
+    expect(b === "'+1,-3,'-2,ok", `row 2: ${b}`);
+    expect(c === '"\'\tTab",0,,' || c === "'\tTab,0,,", `row 3: ${JSON.stringify(c)}`);
+    expect(d === 'Plain,1,a-b,x', `row 4: ${d}`);
+    expect(got.errs.filter((e) => e.includes('exportValue hook for column "x" threw; showing the stored value instead')).length === 1, JSON.stringify(got.errs));
+  });
+  await check('a dateFormat that throws (bad Intl options): the search, card corner and chip still work', async () => {
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      const was = console.error;
+      console.error = () => {};
+      let t;
+      try {
+        t = window.demoTables.mountTable(el, {
+          name: 'Bad', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+          columns: [{ key: 'name', label: 'Name' }, { key: 'at', label: 'At', type: 'date', dateFormat: { dateStyle: 'bogus' } }],
+          rows: [{ id: 1, name: 'Ada', at: Date.UTC(1989, 9, 23) }, { id: 2, name: 'Bo', at: Date.UTC(1990, 0, 2) }],
+          search: ['name', 'at'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+          date: { key: 'at', label: 'At', today: Date.UTC(1990, 0, 1), earliest: Date.UTC(1980, 0, 1) },
+        });
+        const ids = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow).join();
+        t.setState({ search: '1989-10-23' });
+        const search = ids();
+        t.setState({ search: '', dates: { preset: 'custom', from: '1989-10-01', to: '1989-10-30' } });
+        const chip = el.querySelector('[data-dt-chip="at"] .dt-chip-value')?.textContent ?? '';
+        const ranged = ids();
+        t.setState({ dates: { preset: '' }, layout: 'cards' });
+        const corner = el.querySelector('.dt-list-date')?.textContent.trim();
+        return { search, chip, ranged, corner };
+      } finally {
+        console.error = was;
+        try { t?.destroy(); } finally { el.remove(); }
+      }
+    });
+    expect(got.search === '1' && got.ranged === '1', JSON.stringify(got));
+    expect(got.chip === '1 Oct 1989 – 30 Oct 1989' && got.corner === '23 Oct', JSON.stringify(got));
   });
   await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {

@@ -24,7 +24,7 @@ Not yet released.
 - Settings: `labels` for every word, `locale`, `pageSize` and string ids.
 - Server mode: a `source` in place of `rows`, which does the searching, filtering, sorting and paging. A wrong or failed answer shows Try again.
 - Faster search and sorting for big tables (50,000 rows), with a benchmark.
-- Date formats: a column's `dateFormat` takes a pattern (`'DD.MM.YYYY'`), one of the named formats in `dateFormats`, a locale style (`'short'`, `'medium'`, `'long'`, `'full'`) or `'relative'`. Search, "contains" filters, the card corner and the date chip follow it; export stays YYYY-MM-DD (or YYYY-MM-DD HH:mm:ss). `formatDate` and `dateOf` are exported.
+- Date formats: a column's `dateFormat` takes a pattern (`'DD.MM.YYYY'`), one of the named formats in `dateFormats`, a locale style (`'short'`, `'medium'`, `'long'`, `'full'`) or `'relative'`. Search, "contains" filters, the card corner and the date chip follow it; export stays ISO 8601 (YYYY-MM-DD, or in full with a time). `formatDate` and `dateOf` are exported.
 - `config.date.today` can be any time on the day; the date range includes all of its last day.
 
 ### Fixed
@@ -33,3 +33,4 @@ Not yet released.
 - Number, money, stars, progress and date cells show a dash for an empty value, not 0.
 - Rows with nothing to sort by go last in both directions.
 - Menus close when the row they are for has gone; actions run one at a time on current rows.
+- Export makes text that a spreadsheet would run as a formula inert, and a throwing `exportValue` falls back to the stored value.

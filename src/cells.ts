@@ -168,10 +168,14 @@ const tokens: Record<string, (d: Date, locale: string) => string> = {
   A: (d) => (d.getUTCHours() < 12 ? 'AM' : 'PM'),
 };
 // A month name beside a day, as the locale writes it there: Polish "3 września", not the "wrzesień" of a month on its
-// own. Where the locale gives a number there (Finnish short months), the name on its own is used instead
+// own. Only when that's one word: where the locale puts a preposition with it (Catalan "d’abril", Gaelic "dhen
+// Ghiblean") or gives a number (Finnish short months, Japanese, Chinese numerals), the name on its own is used
+const monthPart = (d: Date, locale: string, month: 'long' | 'short' | 'numeric') =>
+  formatter<Intl.DateTimeFormat>('d', locale, { day: 'numeric', month, timeZone: 'UTC' }).formatToParts(d).find((p) => p.type === 'month')?.value;
 const monthBesideDay = (d: Date, locale: string, month: 'long' | 'short') => {
-  const part = formatter<Intl.DateTimeFormat>('d', locale, { day: 'numeric', month, timeZone: 'UTC' }).formatToParts(d).find((p) => p.type === 'month')?.value;
-  return part && !/^\d+$/.test(part) ? part : named(d, locale, { month });
+  const part = monthPart(d, locale, month);
+  const oneWord = !!part && !/[\s'’]/.test(part) && !/^\p{Nd}+$/u.test(part) && part !== monthPart(d, locale, 'numeric');
+  return oneWord ? part : named(d, locale, { month });
 };
 // The longest token first, so MMMM isn't read as MM twice; [anything] is literal
 const tokenRe = /\[([^\]]*)\]|YYYY|YY|Q|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|ss|A/g;
@@ -209,15 +213,15 @@ const relative = (t: number, today: number, locale: string) => {
   return f.format(sign * Math.max(1, Math.round(n / 365)), 'year');
 };
 const patternOf = (format: string): string => (Object.prototype.hasOwnProperty.call(dateFormats, format) ? dateFormats[format as keyof typeof dateFormats] : format);
-/** Whether a format shows the day, month and year (the date filter's chip needs all three): a locale style, or a
- *  pattern with D or DD, a month and YYYY or YY */
+/** Whether a format shows the day, month and year and no time (the date filter's chip needs that): a locale style,
+ *  or a pattern with D or DD, a month and YYYY or YY, and no H, HH, h, hh, mm, ss or A */
 export const showsWholeDate = (format: unknown): boolean => {
   if (typeof format !== 'string') return false;
   if (format === 'short' || format === 'medium' || format === 'long' || format === 'full') return true;
   if (format === 'relative') return false;
   const ts = tokensIn(patternOf(format));
   const has = (...names: string[]) => ts.some((t) => names.includes(t));
-  return has('D', 'DD') && has('M', 'MM', 'MMM', 'MMMM') && has('YYYY', 'YY');
+  return has('D', 'DD') && has('M', 'MM', 'MMM', 'MMMM') && has('YYYY', 'YY') && !has('H', 'HH', 'h', 'hh', 'mm', 'ss', 'A');
 };
 /** A timestamp as text: in a DateFormat (see dateFormats), with Intl options, or like "2 Dec" with neither. Always UTC */
 export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatOptions, locale = 'en-GB', today?: number): string => {

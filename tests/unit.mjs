@@ -136,6 +136,13 @@ check('a month next to a day takes the locale\'s form there (Polish, Russian); o
     ['ru-RU', 'longMonthYear', 'сентябрь 2025'], ['en-GB', 'ukLong', '3 September 2025'], ['fi-FI', 'D MMM', '3 syys']];
   for (const [l, f, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
 });
+check('a month beside a day is only used when it is one word: not with a preposition, not a number in any numerals', () => {
+  const apr = Date.UTC(2025, 3, 3), sep = Date.UTC(2025, 8, 3);
+  const cases = [['ca-ES', 'ukLong', apr, '3 abril 2025'], ['ca-ES', 'ukLong', sep, '3 setembre 2025'], ['gd', 'ukLong', apr, '3 An Giblean 2025'],
+    ['fi-FI-u-nu-arab', 'D MMM', sep, '3 syys'], ['fi-FI-u-nu-arab', 'D MMMM', sep, '3 syyskuuta'], ['ja-JP-u-nu-fullwide', 'D MMMM', apr, '3 ４月'],
+    ['zh-CN-u-nu-hanidec', 'D MMMM', apr, '3 四月'], ['pl-PL', 'ukLong', sep, '3 września 2025'], ['ru-RU', 'ukLong', sep, '3 сентября 2025']];
+  for (const [l, f, t, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
+});
 check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {
   for (const t of [NaN, Infinity, -Infinity]) expect(formatDate(t, 'DD.MM.YYYY') === '' && formatDate(t) === '', `${t}`);
   for (const f of [null, 42, () => 'x', true]) expect(formatDate(at, f) === '23 Oct', `${String(f)}: ${formatDate(at, f)}`);
