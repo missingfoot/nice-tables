@@ -4,6 +4,7 @@ import { mountTable, mountTableTabs, type TableTab } from '../src/index';
 import books from './data/books';
 import projects from './data/projects';
 import referrals from './data/referrals';
+import serverReferrals, { answer, server } from './data/server';
 import tasks from './data/tasks';
 import { mountReact } from './react-demo';
 
@@ -61,6 +62,24 @@ document.querySelectorAll<HTMLButtonElement>('[data-control]').forEach((b) => b.
   if (what === 'reset') control.setState({ view: 'All', search: '', filters: {}, sort: base.sort });
   if (what === 'forget') { try { localStorage.removeItem(viewsKey); } catch { /* nothing kept */ } control.setViews(base.views.map((v) => ({ name: v.name, state: { filters: v.filters } }))); }
 }));
+
+// Server mode: the readout shows what the pretend server was asked, and what an export of the whole view would send
+const serverOut = document.getElementById('server-readout')!;
+const serverLog: string[] = [];
+server.onLog = (line) => {
+  serverLog.unshift(line);
+  serverOut.textContent = `${server.asked} queries, ${server.aborted} cancelled\n${serverLog.slice(0, 4).join('\n')}`;
+};
+mountTable(document.getElementById('server')!, {
+  ...serverReferrals(),
+  onExport: (csv, rows, request) => {
+    if (request.query) server.onLog(`export ${request.which}: the server would export ${answer(request.query).length} rows`);
+    else server.onLog(`export ${request.which}: ${rows.length} rows, ${csv.length} characters of CSV`);
+  },
+});
+document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener('change', (e) => {
+  server.fail = (e.target as HTMLInputElement).checked;
+});
 
 // Custom cells
 mountTable(document.getElementById('cells')!, projects());

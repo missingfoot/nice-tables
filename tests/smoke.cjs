@@ -263,6 +263,129 @@ async function until(fn, ms = 3000) {
     expect((await page.locator('#control [data-dt-view]').allTextContents()).join() === 'All,Urgent', 'setViews did not replace');
   });
 
+  console.log('Server mode');
+  const srv = page.locator('#server .dt');
+  const srvOut = page.locator('#server-readout');
+  const asked = async () => Number((await srvOut.textContent()).match(/^(\d+) queries/)?.[1] ?? 0);
+  const settled = () => page.waitForFunction(() => !document.querySelector('#server .dt').hasAttribute('data-loading'), null, { timeout: 5000 });
+  await check('a source fills the table: the first page and the total', async () => {
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '1–25 of 50000', null, { timeout: 5000 });
+    expect(await rows(srv).count() === 25, 'not 25 rows');
+    expect(await srv.locator('[data-dt-page-label]').textContent() === 'Page 1 of 2000', 'the pager does not use the total');
+  });
+  await check('a page loads with a loading state and no change of size', async () => {
+    const before = await srv.boundingBox();
+    const firstName = await srv.locator('[data-dt-body] .dt-name > span:last-child').first().textContent();
+    await srv.locator('[data-dt-page="next"]').click();
+    expect(await srv.getAttribute('data-loading') !== null, 'no loading state');
+    expect(await srv.getAttribute('aria-busy') === 'true', 'not aria-busy');
+    // The old rows stay (dimmed) while it loads, so nothing jumps
+    expect(await rows(srv).count() === 25, 'rows went away while loading');
+    await page.waitForTimeout(400);
+    const during = await srv.boundingBox();
+    await settled();
+    const after = await srv.boundingBox();
+    expect(before.height === during.height && during.height === after.height, `height ${before.height}, ${during.height}, ${after.height}`);
+    expect(await range(srv).textContent() === '26–50 of 50000', `range ${await range(srv).textContent()}`);
+    expect(await srv.locator('[data-dt-body] .dt-name > span:last-child').first().textContent() !== firstName, 'same rows on page 2');
+    const opacity = await srv.locator('[data-dt-body]').evaluate((b) => getComputedStyle(b).opacity);
+    expect(opacity === '1', `rows still dimmed (${opacity})`);
+  });
+  await check('a newer query aborts the one before; the search waits for a pause', async () => {
+    const was = await asked();
+    const cancelled = async () => Number((await srvOut.textContent()).match(/(\d+) cancelled/)?.[1] ?? 0);
+    const c0 = await cancelled();
+    // Three clicks, quicker than the server answers: the first two are given up on
+    for (let i = 0; i < 3; i++) await srv.locator('[data-dt-page="next"]').click();
+    await settled();
+    expect(await range(srv).textContent() === '101–125 of 50000', `range ${await range(srv).textContent()}`);
+    expect(await cancelled() - c0 === 2, `${await cancelled() - c0} cancelled, not 2`);
+    // Typing a letter at a time, faster than the pause (250ms): one query, for the whole word
+    const before = await asked();
+    for (const q of ['l', 'la', 'lau', 'laur']) { await srv.locator('[data-dt-search]').fill(q); await page.waitForTimeout(60); }
+    await page.waitForTimeout(350);
+    await settled();
+    expect(await asked() - before === 1, `${await asked() - before} queries for one search`);
+    const text = await srv.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.textContent.toLowerCase()));
+    expect(text.length > 0 && text.every((t) => t.includes('laur')), 'rows without the search');
+    expect((await range(srv).textContent()).startsWith('1–'), 'the search did not go back to page 1');
+    expect(was < before, 'no queries counted');
+    await srv.locator('[data-dt-search-x]').first().click();
+    await settled();
+  });
+  await check('sorting and filtering go to the source', async () => {
+    await srv.locator('[data-dt-sort="name"]').click();
+    await settled();
+    const names = await srv.locator('[data-dt-body] .dt-name > span:last-child').allTextContents();
+    expect(names.join() === [...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(), 'not A to Z');
+    expect(names[0].startsWith('A'), `first name ${names[0]}`);
+    await srv.locator('[data-dt-sort="received"]').click();
+    await settled();
+    // The Urgent view: a filter, sent as a condition
+    await srv.locator('[data-dt-view="1"]').click();
+    await settled();
+    const urgency = await srv.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent.trim()));
+    expect(urgency.every((u) => u === 'Critical' || u === 'High'), `urgencies ${urgency.join(', ')}`);
+    const total = Number((await range(srv).textContent()).split(' of ')[1]);
+    expect(total > 5000 && total < 25000, `urgent total ${total}`);
+    await srv.locator('[data-dt-view="0"]').click();
+    await settled();
+  });
+  await check('a filter\'s values can be fetched (an async options function)', async () => {
+    await srv.locator('[data-dt-open="filters"]').click();
+    await page.locator('#server [data-dt-menu] [data-dt-cat="practice"]').click();
+    const list = page.locator('#server [data-dt-sub-list]');
+    expect((await list.textContent()).includes('Loading'), `list: ${await list.textContent()}`);
+    await page.waitForFunction(() => document.querySelectorAll('#server [data-dt-sub-list] [data-dt-toggle]').length === 8, null, { timeout: 3000 });
+    await page.locator('#server [data-dt-sub-list] [data-dt-toggle]').first().click();
+    await page.keyboard.press('Escape');
+    await settled();
+    const chip = srv.locator('[data-dt-chips] .dt-chip');
+    expect(await chip.count() === 1, 'no chip');
+    const shown = await srv.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.children[4].textContent.trim()));
+    expect(new Set(shown).size === 1, `practices ${[...new Set(shown)].join(', ')}`);
+    await srv.locator('[data-dt-chips] [data-dt-clear]').click();
+    await settled();
+  });
+  await check('select all on the page, across pages; export the page or hand the query to the app', async () => {
+    await srv.locator('[data-dt-select-all]').check();
+    expect(await srv.locator('.dt-bulk-count').textContent() === '25 selected', 'not 25 selected');
+    await srv.locator('[data-dt-page="next"]').click();
+    await settled();
+    expect(await srv.locator('.dt-bulk-count').textContent() === '25 selected', 'selection lost on the next page');
+    expect(!(await srv.locator('[data-dt-select-all]').isChecked()), 'page 2 shows as all selected');
+    await srv.locator('[data-dt-open="export"]').click();
+    const items = await page.locator('#server [data-dt-menu] [data-dt-export]').evaluateAll((bs) => bs.map((b) => b.dataset.dtExport + ':' + (b.querySelector('.dt-opt-note')?.textContent ?? '')));
+    expect(items.join() === 'selected:25,page:25,view:50000,all:', `export items ${items.join()}`);
+    await page.locator('#server [data-dt-menu] [data-dt-export="page"]').click();
+    expect((await srvOut.textContent()).includes('export page: 25 rows'), `readout ${await srvOut.textContent()}`);
+    await srv.locator('[data-dt-open="export"]').click();
+    await page.locator('#server [data-dt-menu] [data-dt-export="view"]').click();
+    expect((await srvOut.textContent()).includes('export view: the server would export 50000 rows'), `readout ${await srvOut.textContent()}`);
+    await srv.locator('[data-dt-deselect]').click();
+    await srv.locator('[data-dt-page="prev"]').click();
+    await settled();
+  });
+  await check('removing rows calls apply, then asks the source again', async () => {
+    const boxes = srv.locator('[data-dt-body] [data-dt-select]');
+    await boxes.nth(0).check();
+    await boxes.nth(1).check();
+    await srv.locator('[data-dt-bulk-do="archive"]').click();
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '1–25 of 49998', null, { timeout: 5000 });
+    expect(await srv.locator('[data-dt-bulk]').isHidden(), 'removed rows still selected');
+  });
+  await check('when the source fails: a message and Try again', async () => {
+    await page.locator('[data-server-fail]').check();
+    await srv.locator('[data-dt-page="next"]').click();
+    await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+    expect(await rows(srv).count() === 0, 'rows still shown after a failure');
+    expect((await srv.locator('[data-dt-empty]').textContent()).includes("Couldn't load the referrals."), 'no failure message');
+    await page.locator('[data-server-fail]').uncheck();
+    await srv.locator('[data-dt-retry]').click();
+    await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '26–50 of 49998', null, { timeout: 5000 });
+    expect(await rows(srv).count() === 25, 'rows did not come back');
+  });
+
   console.log('Custom cells');
   const cellsT = page.locator('#cells .dt');
   const colIndex = (t, label) => t.locator('thead th').evaluateAll((ths, l) => ths.findIndex((th) => th.textContent.trim().startsWith(l)), label);
@@ -459,7 +582,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down'));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 

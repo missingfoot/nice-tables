@@ -42,7 +42,8 @@ export type Column = {
 /** What a card's hooks return: text (shown as it is, not as HTML), a DOM node, or nothing */
 export type CardContent = string | Node | null | undefined;
 
-export type Filter = { key: string; label: string; options: string[]; dots?: boolean };
+/** A filter with a list of values. `options` can be a function that fetches them: it's called the first time they're needed */
+export type Filter = { key: string; label: string; options: string[] | (() => Promise<string[]>); dots?: boolean };
 
 export type Action = {
   id: string;
@@ -105,7 +106,11 @@ export type TableConfig = {
   image?: (r: Row) => string | undefined;
   /** How the table starts: rows, cards, or rows when wide and cards when narrow (the default) */
   layout?: 'auto' | 'rows' | 'cards';
-  rows: Row[];
+  /** The rows, all of them: the table searches, filters, sorts and pages them itself. Or give `source` instead */
+  rows?: Row[];
+  /** Server mode: in place of `rows`, a function that fetches one page for a query (the search, filters, dates, sort
+   *  and page). The table does no searching, filtering, sorting or paging of its own */
+  source?: (query: TableQuery) => Promise<TablePage>;
   columns: Column[];
   filters: Filter[];
   /** The date column, if there is one, filtered with presets or a custom range up to `today` */
@@ -127,10 +132,11 @@ export type TableConfig = {
     render?: (r: Row, ctx: CellContext) => CellContent;
   };
   actions: Action[];
-  /** Export hands the CSV here instead of downloading it as a file */
-  onExport?: (csv: string, rows: Row[]) => void;
-  /** How long to wait after a key is typed in the search box before searching, in milliseconds (default 120).
-   *  0 searches on every key. Emptying the box always applies at once */
+  /** Export hands the CSV here instead of downloading it as a file. In server mode it also makes the current view and
+   *  all rows exportable: for those, csv and rows are empty and request.query says what to fetch */
+  onExport?: (csv: string, rows: Row[], request: ExportRequest) => void;
+  /** How long to wait after a key is typed in the search box before searching, in milliseconds (default 120, or 250
+   *  with a source). 0 searches on every key. Emptying the box always applies at once */
   searchDelay?: number;
   /** Rows on a page (default 25) */
   pageSize?: number;
@@ -185,14 +191,45 @@ export type TableStateInput = Partial<Omit<TableState, 'filters' | 'dates' | 'so
  *  them (any part of the state, filled in from the table's defaults) */
 export type SavedView = { name: string; state: Omit<TableStateInput, 'page' | 'pageSize' | 'view'> };
 
+/** What a server-mode table asks its source for */
+export type TableQuery = {
+  /** The search box, trimmed ('' for none) */
+  search: string;
+  /** The filters in use, by column */
+  filters: Record<string, FilterCondition>;
+  /** The date filter as [from, to], both days included, as timestamps of the start of each day (UTC); null for an
+   *  open end. Null when there's no date filter */
+  dates: [number | null, number | null] | null;
+  /** Sort by the first, then the next for ties, and so on */
+  sort: Sort[];
+  /** The page, from 0 */
+  page: number;
+  pageSize: number;
+  /** Aborted when a newer query replaces this one (or the table is removed): pass it to fetch */
+  signal: AbortSignal;
+};
+/** What a source answers with: one page of rows, and how many rows match the query in all */
+export type TablePage = { rows: Row[]; total: number };
+/** What's being exported, for onExport */
+export type ExportRequest = {
+  /** The selected rows, the current page (server mode), the current view, or all rows */
+  which: 'selected' | 'page' | 'view' | 'all';
+  /** The columns on show, in their order */
+  columns: string[];
+  /** Server mode, for the current view and all rows: the query to export (every page of it). For all rows, it has no
+   *  search, filters or dates */
+  query?: Omit<TableQuery, 'signal' | 'page' | 'pageSize'>;
+};
+
 /** A mounted table. Call it (or destroy()) to remove it */
 export type TableInstance = {
   (): void;
   /** Removes the table and stops it listening to the page */
   destroy(): void;
-  /** Replaces the rows, keeping the search, filters, sort, page and the selection of rows that are still there */
+  /** Replaces the rows, keeping the search, filters, sort, page and the selection of rows that are still there.
+   *  In server mode it fetches the page again instead (the rows given are ignored) */
   setRows(rows: Row[]): void;
-  /** The rows the table has */
+  /** The rows the table has (in server mode, the page on show) */
   getRows(): Row[];
   getState(): TableState;
   /** Changes any part of the state, as if the visitor had (setting `view` switches to that view first) */
@@ -205,7 +242,8 @@ export type TableInstance = {
   /** The saved views after All */
   getViews(): SavedView[];
   setViews(views: SavedView[]): void;
-  /** Draws the table again. Call it after changing rows in place (outside an action), so search and sort see the change */
+  /** Draws the table again. Call it after changing rows in place (outside an action), so search and sort see the change.
+   *  In server mode it fetches the page again */
   refresh(): void;
   /** The table's root element (the one with class "dt") */
   root: HTMLElement;
@@ -250,11 +288,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const { noun, title, columns, filters: filterDefs, tone, actions: actionDefs } = config;
   const dateKey = config.date?.key ?? '';
   const today = config.date?.today ?? 0;
-  let rows = config.rows;
+  let rows = config.rows ?? [];
+  const source = config.source;
   const L: Labels = { ...defaultLabels, ...config.labels };
   const plural = noun[1];
   let pageSize = Math.max(1, config.pageSize ?? 25);
-  const searchDelay = Math.max(0, config.searchDelay ?? 120);
+  const searchDelay = Math.max(0, config.searchDelay ?? (source ? 250 : 120));
   let searchTimer = 0;
   // One formatter, made once: building a new one for every cell is slow
   const dayMonth = new Intl.DateTimeFormat(config.locale ?? 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -664,10 +703,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   function render() {
     stateKey = JSON.stringify(state);
-    const all = results();
-    const pages = Math.max(1, Math.ceil(all.length / pageSize));
-    page = Math.min(page, pages - 1);
-    const shown = all.slice(page * pageSize, page * pageSize + pageSize);
+    if (source) load();
+    const all = source ? null : results();
+    const count = all ? all.length : total;
+    const pages = Math.max(1, Math.ceil(count / pageSize));
+    // A source's page is checked against its total once it answers (see load)
+    if (all) page = Math.min(page, pages - 1);
+    const shown = all ? all.slice(page * pageSize, page * pageSize + pageSize) : failed ? [] : rows;
     shownIds = shown.map(keyOf);
     const cols = visible();
 
@@ -699,8 +741,16 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     list.innerHTML = shownLayout === 'rows' ? '' : shown.map(card).join('');
     placeNodes(list);
     nodes = [];
-    empty.hidden = all.length > 0;
-    range.textContent = all.length ? L.range(page * pageSize + 1, page * pageSize + shown.length, all.length) : L.noResults;
+    // Nothing to show: no matches, or (server mode) still loading the first page, or it failed, with a way to try again
+    const why = failed ? 'failed' : source && (loadedKey === null || (loader && !shown.length)) ? 'loading' : 'none';
+    empty.hidden = shown.length > 0 && !failed;
+    if (empty.dataset.why !== why) {
+      empty.dataset.why = why;
+      empty.innerHTML = why === 'failed' ? `<span data-dt-empty-text>${esc(L.loadFailed(plural))}</span> <button type="button" data-dt-retry>${esc(L.retry)}</button>`
+        : why === 'loading' ? `<span data-dt-empty-text>${esc(L.loading)}</span>`
+        : `<span data-dt-empty-text>${esc(L.noMatch(plural))}</span> <button type="button" data-dt-clear>${esc(L.clearFilters)}</button>`;
+    }
+    range.textContent = why === 'loading' ? L.loading : why === 'failed' ? '' : count && shown.length ? L.range(page * pageSize + 1, page * pageSize + shown.length, count) : L.noResults;
     pageLabel.textContent = L.page(page + 1, pages);
     pageCount = pages;
     $<HTMLButtonElement>('[data-dt-page="prev"]').disabled = page === 0;
@@ -773,13 +823,77 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       }
     }
     if (a.removes) {
-      const gone = new Set(ids);
-      rows = rows.filter((r) => !gone.has(keyOf(r)));
-      reindex();
       ids.forEach((id) => selected.delete(id));
+      // In server mode the source has taken them away (in apply): asking again shows the page without them
+      if (!source) {
+        const gone = new Set(ids);
+        rows = rows.filter((r) => !gone.has(keyOf(r)));
+        reindex();
+      }
     }
     say(`${who} ${a.done(option)}`);
+    if (source && (a.apply || a.removes)) load(true);
     render();
+  }
+
+  // Server mode: the source gives one page and the total. Each new query aborts the one before, so a slow answer to an
+  // old query never replaces a newer one. While it loads, the rows on show stay (dimmed), so nothing jumps
+  let total = 0;
+  let loadedKey: string | null = null;   // the query the rows on show answer
+  let wantedKey = '';                    // the query asked for last
+  let loader: AbortController | null = null;
+  let failed = false;
+  const queryOf = (): Omit<TableQuery, 'signal'> => {
+    const dr = dateKey ? dateRange(state.dates) : null;
+    return {
+      search: state.search.trim(),
+      filters: Object.fromEntries(activeKeys().map((k) => [k, copy(state.filters[k])])),
+      dates: dr ? [isFinite(dr[0]) ? dr[0] : null, isFinite(dr[1]) ? dr[1] : null] : null,
+      sort: copy(state.sort),
+      page,
+      pageSize,
+    };
+  };
+  function load(again = false) {
+    const q = queryOf();
+    const key = JSON.stringify(q);
+    if (key === wantedKey && !again) return;
+    wantedKey = key;
+    loader?.abort();
+    const ask = (loader = new AbortController());
+    root.setAttribute('data-loading', '');
+    root.setAttribute('aria-busy', 'true');
+    const settle = () => {
+      if (loader === ask) loader = null;
+      root.removeAttribute('data-loading');
+      root.removeAttribute('aria-busy');
+    };
+    let answer: Promise<TablePage>;
+    try { answer = Promise.resolve(source!({ ...q, signal: ask.signal })); } catch (err) { answer = Promise.reject(err); }
+    answer.then((res) => {
+      if (ask.signal.aborted || signal.aborted) return;
+      settle();
+      failed = false;
+      total = Math.max(0, Math.round(Number(res.total) || 0));
+      // Past the last page (rows were taken away, say): go to the last page and ask again
+      const pages = Math.max(1, Math.ceil(total / pageSize));
+      if (page > pages - 1) { page = pages - 1; render(); return; }
+      rows = res.rows ?? [];
+      loadedKey = key;
+      reindex();
+      for (const r of rows) if (selected.has(keyOf(r))) selected.set(keyOf(r), r);
+      render();
+      // Menus that show the page count or the rows on show
+      if (current?.kind === 'pages' || current?.kind === 'export') draw();
+    }, (err) => {
+      if (ask.signal.aborted || signal.aborted) return;
+      settle();
+      console.error(err);
+      failed = true;
+      rows = [];
+      reindex();
+      render();
+    });
   }
 
   // Menus: one popover, anchored under whatever opened it
@@ -830,6 +944,30 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const out = (anim = menuOut(menu, () => { if (anim === out) menu.hidden = true; }));
   }
 
+  // A filter's values: a list, or a function that fetches them (once, the first time they're needed). Null while
+  // they load; when they arrive, the open menu is drawn again. One that failed tries again the next time a menu opens
+  const fetched = new Map<string, string[] | 'loading' | 'failed'>();
+  const optionsOf = (f: Filter): string[] | null => {
+    if (Array.isArray(f.options)) return f.options;
+    const got = fetched.get(f.key);
+    if (Array.isArray(got)) return got;
+    if (got === 'failed') return [];
+    if (got === undefined) {
+      fetched.set(f.key, 'loading');
+      const arrived = (v: string[] | 'failed') => {
+        fetched.set(f.key, v);
+        if (signal.aborted || !current) return;
+        const typing = document.activeElement instanceof HTMLInputElement && menu.contains(document.activeElement);
+        draw();
+        if (typing) focusSearch();
+      };
+      Promise.resolve().then(() => (f.options as () => Promise<string[]>)()).then(
+        (list) => arrived((list ?? []).map(String)),
+        (err) => { console.error(err); arrived('failed'); });
+    }
+    return null;
+  };
+
   // The menus' contents
   const optionRow = (f: Filter, o: string) => {
     const on = condOf(f.key).values.includes(o);
@@ -844,7 +982,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const term = q.trim().toLowerCase();
     const cats = [...filterDefs.map((f) => ({ key: f.key, label: f.label, n: isOn(state.filters[f.key]) ? (condOf(f.key).op === 'is' || condOf(f.key).op === 'not' ? condOf(f.key).values.length : 1) : 0 })), ...(config.date ? [{ key: dateKey, label: config.date.label, n: dateRange(state.dates) ? 1 : 0 }] : [])]
       .filter((c) => !term || c.label.toLowerCase().includes(term));
-    const opts = term ? filterDefs.flatMap((f) => f.options.filter((o) => o.toLowerCase().includes(term)).map((o) => ({ f, o }))) : [];
+    const opts = term ? filterDefs.flatMap((f) => (optionsOf(f) ?? []).filter((o) => o.toLowerCase().includes(term)).map((o) => ({ f, o }))) : [];
     return `${searchBox('data-dt-filter-search', esc(L.searchFilters), q)}
       <div class="dt-menu-list" data-dt-filter-list>
         ${cats.map((c) => `<button type="button" class="dt-opt" data-dt-cat="${c.key}"><span>${c.label}</span>${c.n ? `<span class="dt-count">${c.n}</span>` : ''}${icon.right}</button>`).join('')}
@@ -857,8 +995,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Each filter's values can be searched too
   const subList = (f: Filter, q: string) => {
     const term = q.trim().toLowerCase();
-    const opts = f.options.filter((o) => !term || o.toLowerCase().includes(term));
-    return `<div class="dt-menu-list" data-dt-sub-list>${opts.map((o) => optionRow(f, o)).join('') || `<p class="dt-menu-none">${esc(L.noMatches)}</p>`}</div>`;
+    const all = optionsOf(f);
+    if (!all) return `<div class="dt-menu-list" data-dt-sub-list><p class="dt-menu-none">${esc(L.loading)}</p></div>`;
+    const opts = all.filter((o) => !term || o.toLowerCase().includes(term));
+    const none = fetched.get(f.key) === 'failed' ? L.valuesFailed : L.noMatches;
+    return `<div class="dt-menu-list" data-dt-sub-list>${opts.map((o) => optionRow(f, o)).join('') || `<p class="dt-menu-none">${esc(none)}</p>`}</div>`;
   };
   // One column's filter: the condition, then the values to tick or the text to look for
   function filterSub(key: string, fromChip: boolean, q = '') {
@@ -1026,11 +1167,17 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   }
 
   // Export: everything, what the current filters show, or just the selected rows
+  // In server mode the table only has the page on show: it exports that, or (with onExport) asks the app to export the
+  // current view or everything on the server
   function exportMenu() {
-    const inView = results().length;
-    const item = (which: string, label: string, n: number) => `<button type="button" class="dt-opt" data-dt-export="${which}">${icon.export}<span>${label}</span><span class="dt-opt-note">${n}</span></button>`;
+    const item = (which: string, label: string, n?: number) => `<button type="button" class="dt-opt" data-dt-export="${which}">${icon.export}<span>${label}</span>${n === undefined ? '' : `<span class="dt-opt-note">${n}</span>`}</button>`;
+    const chosen = selected.size ? item('selected', esc(L.selectedRows), selected.size) : '';
+    if (source) {
+      return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
+        ${chosen}${rows.length && !failed ? item('page', esc(L.currentPage), rows.length) : ''}${config.onExport ? `${item('view', esc(L.currentView), total)}${item('all', esc(L.allRows(plural)))}` : ''}`;
+    }
     return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
-      ${selected.size ? item('selected', esc(L.selectedRows), selected.size) : ''}${item('view', esc(L.currentView), inView)}${item('all', esc(L.allRows(plural)), rows.length)}`;
+      ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), rows.length)}`;
   }
 
   // The CSV: the columns on show, in their order, with dates as YYYY-MM-DD and values as stored
@@ -1046,10 +1193,21 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }
-  function exportRows(which: string) {
-    const out = which === 'selected' ? results().filter((r) => selected.has(keyOf(r))) : which === 'view' ? results().slice() : rows.slice();
+  function exportRows(which: ExportRequest['which']) {
+    const request: ExportRequest = { which, columns: visible().map((c) => c.key) };
+    if (source && (which === 'view' || which === 'all')) {
+      if (!config.onExport) return;
+      const { page: _p, pageSize: _s, ...q } = queryOf();
+      request.query = which === 'all' ? { ...q, search: '', filters: {}, dates: null } : q;
+      config.onExport('', [], request);
+      say(L.exportStarted);
+      return;
+    }
+    const out = which === 'selected' ? (source ? [...selected.values()] : results().filter((r) => selected.has(keyOf(r))))
+      : which === 'page' ? rows.slice()
+      : which === 'view' ? results().slice() : rows.slice();
     const csv = toCsv(out);
-    if (config.onExport) config.onExport(csv, out);
+    if (config.onExport) config.onExport(csv, out, request);
     else {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
@@ -1105,6 +1263,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   }
   function open(anchor: HTMLElement, next: Menu, keyboard = false) {
     if (opener === anchor && !menu.hidden) { closeMenu(); return; }
+    for (const [k, v] of fetched) if (v === 'failed') fetched.delete(k);
     current = next;
     openMenu(anchor);
     draw();
@@ -1204,6 +1363,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     } else if (hit('[data-dt-clear]')) {
       change(() => { state.search = ''; searchInput.value = ''; clearFilters(); });
       closeMenu();
+    } else if (hit('[data-dt-retry]')) {
+      // Server mode, after the source failed: ask again
+      failed = false;
+      load(true);
+      render();
 
     // Sorting by a header: one way, the other way, then back to the view's own sort.
     // Shift-click adds the column as another sort level instead (and flips, then removes, one already there)
@@ -1346,7 +1510,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     } else if ((el = hit('[data-dt-choose]')) && current?.kind === 'choices') {
       act(actionById(current.action), current.ids, el.dataset.dtChoose);
     } else if ((el = hit('[data-dt-export]'))) {
-      exportRows(el.dataset.dtExport!);
+      exportRows(el.dataset.dtExport as ExportRequest['which']);
       closeMenu();
 
     // Selection
@@ -1559,7 +1723,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     resized();
   }) : null;
   watch?.observe(root);
-  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); clearTimeout(searchTimer); tidy(); });
+  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); clearTimeout(searchTimer); loader?.abort(); tidy(); });
 
   // Telling the app: after each draw, whatever changed since the last time (not on the first draw)
   const publicState = (): TableState => ({ ...copy(state), page, pageSize, view: views[activeView].name });
@@ -1587,6 +1751,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     destroy,
     root,
     setRows(next: Row[]) {
+      if (source) { load(true); render(); return; }
       rows = next;
       reindex();
       // Keep the selection of rows that are still there, as their new objects
@@ -1626,7 +1791,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       activeView = Math.max(0, views.findIndex((v) => v.name === current));
       render();
     },
-    refresh() { reindex(); render(); },
+    refresh() {
+      if (source) load(true); else reindex();
+      render();
+    },
   });
   return instance;
 }

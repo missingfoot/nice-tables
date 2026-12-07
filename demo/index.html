@@ -68,6 +68,14 @@
     <div id="control"></div>
     <pre class="readout" id="control-readout">Change something in the table.</pre>
 
+    <h2>Server mode</h2>
+    <p>50,000 referrals on a pretend server that takes a moment to answer. The table sends it the search, filters, dates, sort and page, and shows the page it gets back; a newer query cancels an older one. The practice filter's values are fetched when first needed. Export offers the page on show, or hands the query to the app to export the whole view on the server.</p>
+    <div class="controls">
+      <label><input type="checkbox" data-server-fail /> Make the server fail</label>
+    </div>
+    <div id="server"></div>
+    <pre class="readout" id="server-readout">Waiting for the server.</pre>
+
     <h2>Custom cells</h2>
     <p>Built-in cells (money, progress, stars, tags, yes or no, links), a custom score cell, and a Health column worked out from other values that still sorts, filters, searches and exports.</p>
     <div id="cells"></div>

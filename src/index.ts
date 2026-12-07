@@ -8,8 +8,8 @@ import { tableMarkup, uniqueId } from './markup';
 export { icon } from './engine';
 export { avatarPresets, type AvatarConfig, type AvatarPreset } from './engine';
 export type {
-  Action, CardContent, Column, DateFilter, Filter, FilterCondition, Id, Row, SavedView, Sort, TableConfig, TableInstance,
-  TableState, TableStateInput, Value, ViewPreset, ViewState,
+  Action, CardContent, Column, DateFilter, ExportRequest, Filter, FilterCondition, Id, Row, SavedView, Sort, TableConfig,
+  TableInstance, TablePage, TableQuery, TableState, TableStateInput, Value, ViewPreset, ViewState,
 } from './engine';
 export { cells, escape, html, type CellContent, type CellContext, type CellRenderer, type CellType, type ImageOptions } from './cells';
 export { defaultLabels, type Labels } from './labels';
@@ -52,7 +52,7 @@ export type TableTab = {
 function asTab(t: TableTab | TableConfig): TableTab {
   if ('load' in t) return t;
   const name = t.name ?? t.noun[1].charAt(0).toUpperCase() + t.noun[1].slice(1);
-  return { name, count: t.rows.length, load: () => t };
+  return { name, count: t.rows?.length, load: () => t };
 }
 
 export type TableTabsOptions = {
@@ -134,7 +134,8 @@ export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): Ta
     if (ticket !== loading || signal.aborted) return;
     current = fillTable(table, config);
     const count = tabList[i].querySelector('.dt-ftab-count')!;
-    if (tabs[i].count === undefined) count.textContent = String(config.rows.length);
+    // A server-mode table's count isn't known up front: give the tab a count to show one
+    if (tabs[i].count === undefined && config.rows) count.textContent = String(config.rows.length);
   };
 
   // A tab swaps in its data, on fresh markup

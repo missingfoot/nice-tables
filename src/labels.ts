@@ -23,6 +23,10 @@ export type Labels = {
   /** Shown when a server-mode table couldn't load, like "Couldn't load the referrals." */
   loadFailed: (plural: string) => string;
   retry: string;
+  /** A filter's values couldn't be fetched */
+  valuesFailed: string;
+  /** Server mode: the app was asked to export the view or all rows */
+  exportStarted: string;
 
   // The table
   selectAllOnPage: string;
@@ -178,6 +182,8 @@ export const defaultLabels: Labels = {
   loading: 'Loading…',
   loadFailed: (plural) => `Couldn't load the ${plural}.`,
   retry: 'Try again',
+  valuesFailed: "Couldn't load these values.",
+  exportStarted: 'Export started',
 
   selectAllOnPage: 'Select all on this page',
   select: (name) => `Select ${name}`,

@@ -11,7 +11,8 @@ One config-driven data table. You describe the rows, the columns, the filters an
 - saved views, with unsaved changes marked and a reset for the sort and columns
 - selection with bulk actions, and a menu on each row
 - CSV export of the selected rows, the current view or everything
-- paging, 25 rows at a time
+- paging, 25 rows at a time (or a choice of page sizes)
+- server mode: hand it a function that fetches a page, for data too big to send to the browser
 - rows on a wide table, cards on a narrow one (or pick either), in two densities
 - keyboard support: every control is a button or field, menus move with the arrow keys and close with Escape, and the folder tabs follow the tab pattern
 
@@ -201,7 +202,8 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `initials` | `(r: Row) => string` | The letters on an avatar, if not the title's initials (the same as `avatar.initials`). Optional. |
 | `image` | `(r: Row) => string \| undefined` | The picture's URL for each row (the same as `avatar.image`). Optional. |
 | `layout` | `'auto' \| 'rows' \| 'cards'` | How the table starts: rows, cards, or rows when wide and cards when narrow (under 560px; the default). |
-| `rows` | `Row[]` | The data. |
+| `rows` | `Row[]` | The data, all of it. Give this or `source`. |
+| `source` | `(query: TableQuery) => Promise<TablePage>` | Server mode: fetches one page at a time. Give this or `rows`. See [Server mode](#server-mode). |
 | `columns` | `Column[]` | The columns, in order. See below. |
 | `filters` | `Filter[]` | Columns with a list of values to pick from. Any column can still be filtered by text. |
 | `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today`. Optional. |
@@ -212,7 +214,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `views` | `ViewPreset[]` | Saved views besides All: `{ name, filters?, sort? }`, where `filters` maps a column to the values it must be (`{ urgency: ['Critical', 'High'] }`) and `sort` is a `Sort` or a list of them. |
 | `card` | `{ sub?, badges?, corner?, render? }` | How a card shows a row. See [Cards](#cards). |
 | `actions` | `Action[]` | What can be done to rows, from the selection bar and each row's menu. See below. |
-| `onExport` | `(csv: string, rows: Row[]) => void` | Export hands the CSV here instead of downloading it as a file. Optional. |
+| `onExport` | `(csv: string, rows: Row[], request: ExportRequest) => void` | Export hands the CSV here instead of downloading it as a file. In server mode it also lets the app export the whole view on the server. See [Export](#export). Optional. |
 | `initialViews` | `SavedView[]` | Saved views to start with, in place of `views`: what `onViewsChange` gave you last time. Optional. |
 | `onStateChange` | `(state: TableState) => void` | After any change to the search, filters, sort, columns, layout, page or view. Optional. |
 | `onSelectionChange` | `(ids: Id[], rows: Row[]) => void` | After rows are selected or unselected. Optional. |
@@ -349,6 +351,8 @@ For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, a
 
 `{ key, label, options, dots? }`: the column, its label in the Filters menu, the values to pick from, and whether to show each value's tone as a dot.
 
+`options` can also be a function returning a promise of the values, for lists that live on a server: `options: () => fetch('/api/practices').then((r) => r.json())`. It's called the first time the values are needed (when the filter is opened, or the Filters menu is searched), and the list is kept. Until it arrives the menu says "Loading…"; if it fails, the menu says so and tries again the next time it opens.
+
 ### Action
 
 | Key | Type | What it does |
@@ -367,6 +371,25 @@ Actions change the table's own copy of the data. To save changes elsewhere, do i
 ### Export
 
 Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD and other values as stored. It offers the selected rows (when there are any), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
+
+`onExport(csv, rows, request)` gets the CSV, the rows in it, and an `ExportRequest`:
+
+```ts
+type ExportRequest = {
+  which: 'selected' | 'page' | 'view' | 'all';
+  columns: string[];   // the columns on show, in their order
+  query?: { search; filters; dates; sort };   // server mode, for 'view' and 'all'
+};
+```
+
+In server mode the table only has the page on show, so Export offers the selected rows and the current page, made into a CSV as usual. With `onExport`, it also offers the current view and all rows: for those, `csv` and `rows` are empty and `request.query` says what to export (for all rows, with no search, filters or dates), so your server can make the file:
+
+```ts
+onExport: (csv, rows, request) => {
+  if (request.query) window.location.href = `/api/referrals.csv?q=${encodeURIComponent(JSON.stringify(request.query))}`;
+  else download(csv);
+},
+```
 
 ## Words and languages
 
@@ -441,6 +464,52 @@ Point the tokens at your own variables on `.dt` and `.dt-ftabs`. They then follo
 Set them on the elements themselves, not only on an ancestor such as `:root`: the table declares its defaults on `.dt`, which would cover a value it would otherwise inherit. The checkbox tick is an image with its colour written in, so if `--dt-text` turns light, set `--dt-tick` and `--dt-dash` to versions drawn in your background colour (copy them from the stylesheet and change the `stroke`).
 
 The table has a fixed height of 600px, so filter chips and the selection bar take room from the rows rather than making the box jump. Change it with `.dt { height: … }`. Every class starts with `dt-`, and the stylesheet carries a small reset of its own (margins, padding, box sizing, button styles) so most page styles don't leak in.
+
+## Server mode
+
+For more rows than you'd send to a browser, give the table a `source` in place of `rows`: a function that takes a query and returns a promise of one page of rows and how many match in all. The table then does no searching, filtering, sorting or paging of its own; it shows what the source gives it.
+
+```ts
+mountTable(el, {
+  ...config,           // columns, filters and the rest as usual, but no rows
+  source: async (query) => {
+    const res = await fetch('/api/referrals', { method: 'POST', body: JSON.stringify(query), signal: query.signal });
+    if (!res.ok) throw new Error(res.statusText);
+    return res.json();   // { rows: Row[], total: number }
+  },
+});
+```
+
+The query:
+
+```ts
+type TableQuery = {
+  search: string;                                   // trimmed, '' for none
+  filters: Record<string, FilterCondition>;         // only those in use: { op: 'is' | 'not' | 'has' | 'lacks', values, text }
+  dates: [number | null, number | null] | null;     // [from, to], both days included, as UTC midnight timestamps; null for an open end
+  sort: Sort[];                                     // by the first, then the next for ties
+  page: number;                                     // from 0
+  pageSize: number;
+  signal: AbortSignal;                              // aborted when a newer query replaces this one
+};
+type TablePage = { rows: Row[]; total: number };
+```
+
+`is` matches a row whose value is any of `values`, `not` one whose value is none of them; `has` and `lacks` look for `text` in the value, ignoring case. A `rank` in the config is for your server to use too: the table doesn't sort.
+
+How it behaves:
+
+- While a page loads, the rows on show stay, dimmed after a moment, and a thin bar runs along the top of the footer. The table keeps its height, so nothing jumps.
+- A new query aborts the one before (pass `query.signal` to `fetch`), and a late answer to an old query is ignored.
+- The search waits 250ms after the last key before asking (`searchDelay`).
+- If the source throws or rejects, the table says it couldn't load the rows and offers Try again.
+- The pager counts pages from `total`. If a page comes back past the end (after rows were removed, say), the table asks for the last page instead.
+- The selection is kept across pages and queries. "Select all" in the header selects the page on show.
+- After an action's `apply`, the table asks for the page again. For `removes` actions, `apply` should take the rows away on the server; the table doesn't remove them itself.
+- `setRows` and `refresh()` ask for the page again; `getRows()` gives the page on show.
+- Filter values can be fetched too: see [Filter](#filter). Export: see [Export](#export).
+
+A tab given as a server-mode config has no count unless the `TableTab` gives one.
 
 ## Big tables
 
