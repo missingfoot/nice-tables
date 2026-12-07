@@ -470,6 +470,22 @@ async function until(fn, ms = 3000) {
     await button('reset').click();
     expect(!wrong.length, `not last: ${wrong.join(', ')}`);
   });
+  await check('a row menu closes when its row leaves the page (setRows moves it off), focus back in the table', async () => {
+    await button('reset').click();
+    const id = await ctl.locator('[data-dt-body] [data-dt-row]').nth(0).getAttribute('data-dt-row');
+    await ctl.locator('[data-dt-body] [data-dt-row]').nth(0).focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#control [data-dt-menu] [data-dt-do]').first().waitFor();
+    try {
+      await page.evaluate((id) => { const t = window.demoTables.control; const rs = t.getRows(); window.__keep = rs; t.setRows(rs.map((r) => (String(r.id) === id ? { ...r, received: Date.UTC(2000, 0, 1) } : r))); }, id);
+      const focus = await page.evaluate(() => (document.activeElement === document.body ? 'body' : document.activeElement.closest('#control') ? 'table' : 'elsewhere'));
+      await page.waitForFunction(() => document.querySelector('#control [data-dt-menu]').hidden, null, { timeout: 3000 });
+      expect(focus === 'table', `focus went to the ${focus}`);
+    } finally {
+      await page.evaluate(() => window.demoTables.control.setRows(window.__keep));
+      await page.keyboard.press('Escape');
+    }
+  });
   await check('ISO date strings and Date objects sort, filter and show as dates, like timestamps', async () => {
     const got = await page.evaluate(() => {
       const t = window.demoTables.control;
@@ -513,6 +529,23 @@ async function until(fn, ms = 3000) {
       }
     });
     expect(errorsSince(before).length === 0, `errors: ${errorsSince(before).join(' | ')}`);
+  });
+  await check('an avatar image hook that throws: initials instead, and the console says so', async () => {
+    const before = errors.length;
+    const got = await page.evaluate(() => {
+      const t = window.demoTables.avatars;
+      const keep = t.getRows();
+      try {
+        t.setRows(keep.map((r, i) => (i === 0 ? { ...r, cover: { toString: () => { throw new Error('A demo cover that throws'); } } } : r)));
+        const first = document.querySelector(`#avatars [data-dt-row="${keep[0].id}"]`).closest('tr, li');
+        return { initials: !!first.querySelector('span.dt-avatar'), rows: document.querySelectorAll('#avatars [data-dt-body] tr').length };
+      } finally {
+        t.setRows(keep);
+      }
+    });
+    const said = errorsSince(before);
+    expect(got.initials && got.rows > 1, `initials ${got.initials}, rows ${got.rows}`);
+    expect(said.length === 1 && said[0].includes('nice-tables: the avatar image hook threw; showing initials instead'), `errors: ${said.join(' | ')}`);
   });
   await check('the dot on a changed view has its title (not "${…}")', async () => {
     await ctl.locator('[data-dt-sort="doctor"]').click();
@@ -793,7 +826,7 @@ async function until(fn, ms = 3000) {
       await srv.locator('[data-dt-page="next"]').click();
       await settled();
       const said = errorsSince(before);
-      expect(said.some((e) => e.includes('nice-tables: a cell renderer threw (column "doctor")') && e.includes('A demo value that throws')), `errors: ${said.join(' | ')}`);
+      expect(said.some((e) => e.includes('nice-tables: the cell renderer for column "doctor" threw; showing a dash instead') && e.includes('A demo value that throws')), `errors: ${said.join(' | ')}`);
       expect(await srv.locator('[data-dt-retry]').count() === 0, 'the table offers Try again, as if the source had failed');
       // The page on show is the new one, whole: its rows, range and label agree
       const got = await srv.evaluate((t) => ({
@@ -831,6 +864,56 @@ async function until(fn, ms = 3000) {
     }
     await srv.locator('[data-dt-retry]').click();
     await page.waitForFunction(() => document.querySelector('#server [data-dt-range]')?.textContent === '151–175 of 49998', null, { timeout: 5000 });
+  });
+  await check('a bigint id fails the page with Try again and a clear message, nothing uncaught', async () => {
+    const before = errors.length;
+    try {
+      await page.evaluate(() => { window.demoTables.source.bigintId = true; });
+      await srv.locator('[data-dt-page="next"]').click();
+      await page.waitForFunction(() => !!document.querySelector('#server [data-dt-retry]'), null, { timeout: 5000 });
+      const said = errorsSince(before);
+      expect(said.length === 1 && said[0].includes("row 0's id is a bigint (7n)"), `errors: ${said.join(' | ')}`);
+      expect(!(await srv.evaluate((t) => t.hasAttribute('data-loading'))), 'still loading');
+    } finally {
+      await page.evaluate(() => { window.demoTables.source.bigintId = false; });
+    }
+    await srv.locator('[data-dt-retry]').click();
+    await settled();
+  });
+  await check('setSelection can\'t pick a row an action has just taken away', async () => {
+    const id0 = await page.evaluate(() => window.demoTables.server.getRows()[0].id);
+    await srv.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    const sel = await held('answers', async () => {
+      await srv.locator('[data-dt-bulk-do="archive"]').click();
+      await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do]'));
+      return page.evaluate((id) => { window.demoTables.server.setSelection([id]); return window.demoTables.server.getSelection(); }, id0);
+    });
+    await settled();
+    expect(sel.length === 0, `selected ${JSON.stringify(sel)}`);
+  });
+  await check('a row taken away but still on show: its menu won\'t open, its box is off, select-all and page export leave it out', async () => {
+    const id0 = await page.evaluate(() => String(window.demoTables.server.getRows()[0].id));
+    await srv.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    const got = await held('answers', async () => {
+      await srv.locator('[data-dt-bulk-do="archive"]').click();
+      await page.waitForFunction(() => !document.querySelector('#server [data-dt-bulk-do]'));
+      await page.waitForFunction(() => document.querySelector('#server [data-dt-menu]').hidden);
+      await srv.locator(`[data-dt-row="${id0}"]`).click();
+      const menuOpened = await page.evaluate(() => !document.querySelector('#server [data-dt-menu]').hidden);
+      const boxOff = await srv.locator(`[data-dt-select="${id0}"]`).isDisabled();
+      await srv.locator('[data-dt-select-all]').check();
+      const sel = await page.evaluate(() => window.demoTables.server.getSelection().map(String));
+      await srv.locator('[data-dt-open="export"]').click();
+      const pageCount = await page.locator('#server [data-dt-menu] [data-dt-export="page"] .dt-opt-note').textContent();
+      await page.keyboard.press('Escape');
+      await page.evaluate(() => window.demoTables.server.clearSelection());
+      return { menuOpened, boxOff, sel, pageCount };
+    });
+    await settled();
+    expect(!got.menuOpened, 'its menu opened');
+    expect(got.boxOff, 'its box is on');
+    expect(got.sel.length === 24 && !got.sel.includes(id0), `select-all picked ${got.sel.length}, with it: ${got.sel.includes(id0)}`);
+    expect(got.pageCount === '24', `page export counts ${got.pageCount}`);
   });
   await check('Archive with the row\'s menu open: the menu closes, and nothing runs on no rows', async () => {
     const id0 = await page.evaluate(() => String(window.demoTables.server.getRows()[0].id));
@@ -1200,7 +1283,7 @@ async function until(fn, ms = 3000) {
 
   await check('no console errors', async () => {
     // The demo's Send letter fails on purpose, and the table logs why
-    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws') && !e.includes('each row from the source must be'));
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down') && !e.includes('The demo server is down') && !e.includes('the source must resolve to') && !e.includes('A demo value that throws') && !e.includes('each row from the source must be') && !e.includes('the avatar image hook threw'));
     expect(unexpected.length === 0, unexpected.join(' | '));
   });
 

@@ -18,6 +18,8 @@ export const server = {
   throwing: false,
   /** The first row of each answer is null (for the tests: a source with a bug) */
   nullRow: false,
+  /** The first row of each answer has a bigint id (for the tests: ids are strings or numbers) */
+  bigintId: false,
   /** How long Mark booked and Archive take, in ms */
   bookTime: 300,
   /** How long an answer takes, in ms; null for 250–600ms, like a network */
@@ -95,6 +97,7 @@ async function source(q: TableQuery): Promise<TablePage> {
   // Copies, as they'd arrive over the network
   const rows = all.slice(q.page * q.pageSize, (q.page + 1) * q.pageSize).map((r) => ({ ...r }));
   if (server.nullRow) (rows as unknown[])[0] = null;
+  if (server.bigintId && rows[0]) (rows[0] as Record<string, unknown>).id = BigInt(7);
   if (server.throwing && rows[0]) rows[0].doctor = { toString: () => { throw new Error('A demo value that throws when drawn (as asked)'); } } as unknown as string;
   return { rows, total: all.length };
 }

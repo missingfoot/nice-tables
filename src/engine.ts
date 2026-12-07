@@ -457,6 +457,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A row the table has now, and that no action has taken away
   const has = (k: string) => byKey.has(k) && !gone.has(k);
   // Selects a row the table has; never stores nothing (an id with no row is left alone)
+  // Server mode: the page's rows, less any an action has taken away
+  const pageRows = () => rows.filter((r) => !gone.has(keyOf(r)));
+  // A row on the page on show (and not taken away): what a row's menu needs
+  const onShow = (k: string) => has(k) && shownIds.includes(k);
   const pick = (k: string) => { const r = byKey.get(k); if (r && !gone.has(k)) selected.set(k, r); };
   // An action is under way (its apply hasn't finished): its buttons are off, and another can't start
   let busy = false;
@@ -497,10 +501,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A picture if the row has one, else initials. A picture that fails to load swaps itself for initials (see 'error' below)
   const avatar = (r: Row) => {
     if (!av.on) return '';
-    const url = av.image?.(r);
+    const blank = '<span class="dt-avatar dt-avatar-blank" aria-hidden="true"></span>';
+    const url = guard('the avatar image hook', () => { const u = av.image?.(r); return u ? String(u) : undefined; }, undefined, 'initials');
+    if (!url) return guard('the avatar initials hook', () => initialsHtml(r), blank, 'a blank avatar');
     return url ? `<img class="dt-avatar" src="${esc(url)}" alt="" loading="lazy" decoding="async" width="${av.cardW}" height="${av.cardH}" data-dt-avatar="${esc(keyOf(r))}" />` : initialsHtml(r);
   };
-  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''} />`;
+  const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''}${gone.has(keyOf(r)) ? ' disabled' : ''} />`;
   const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}">${icon.more}</button>`;
 
   // Drawing cells. A renderer (a column's `render`, or its type's built-in one) returns HTML or a DOM node. Nodes go in
@@ -541,9 +547,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // A renderer (or card hook) that throws doesn't break the table: its cell shows a dash, and the console says so, once
   // per column
   const threw = new Set<string>();
-  const guard = <T,>(what: string, fn: () => T, fallback: T): T => {
+  const guard = <T,>(what: string, fn: () => T, fallback: T, instead = 'a dash'): T => {
     try { return fn(); } catch (err) {
-      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: a cell renderer threw (${what}); its cells show a dash`, err); }
+      if (!threw.has(what)) { threw.add(what); console.error(`nice-tables: ${what} threw; showing ${instead} instead (said once)`, err); }
       return fallback;
     }
   };
@@ -551,7 +557,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const show = (c: Column, r: Row) => {
     const v = r[c.key];
     if ((c.empty !== undefined && v === c.empty) || (!c.render && (v === null || v === undefined))) return dashHtml;
-    return guard(`column "${c.key}"`, () => put(rendererOf(c)(v, r, ctxFor(c, 'row'))), dashHtml);
+    return guard(`the cell renderer for column "${c.key}"`, () => put(rendererOf(c)(v, r, ctxFor(c, 'row'))), dashHtml);
   };
   const cell = (r: Row, c: Column) =>
     c.key === title ? `<span class="dt-name">${box(r)}${avatar(r)}<span>${c.render ? show(c, r) : esc(nameOf(r))}</span></span>` : show(c, r);
@@ -559,8 +565,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const card = (r: Row) => {
     const cx = ctxFor(colOf(title), 'card');
     const sel = selected.has(keyOf(r)) ? ' is-selected' : '';
-    const hook = <T,>(name: string, fn: () => T, fallback: T) => guard(`card ${name}`, fn, fallback);
-    if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml)}</div>${rowButton(r)}</li>`;
+    const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
+    if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
     const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
     const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateOf(r[dateKey])) ? esc(fmt(dateOf(r[dateKey]))) : '';
     return `
@@ -768,19 +774,21 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     root.dataset.layout = state.layout;
 
     // Header: a select-all box with the title column, then sortable labels, then the actions column
-    const onPage = shown.filter((r) => selected.has(keyOf(r))).length;
+    // Rows an action took away (still on show until the page comes again) can't be picked
+    const pickable = shown.filter((r) => !gone.has(keyOf(r)));
+    const onPage = pickable.filter((r) => selected.has(keyOf(r))).length;
     // Each label sorts (shift-click adds it as another sort level), ▾ opens the column's menu, and the right edge drags to resize
     const headHtml = `<tr>${cols.map((c) => {
       const at = state.sort.findIndex((x) => x.key === c.key);
       const lvl = state.sort[at];
-      const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="${esc(L.selectAllOnPage)}"${onPage && onPage === shown.length ? ' checked' : ''} />` : '';
+      const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="${esc(L.selectAllOnPage)}"${onPage && onPage === pickable.length ? ' checked' : ''} />` : '';
       const arrow = lvl ? `${lvl.dir === 1 ? icon.up : icon.down}${state.sort.length > 1 ? `<span class="dt-sort-n">${at + 1}</span>` : ''}` : '';
       return `<th scope="col"${cellAttr(c)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
     }).join('')}<th class="dt-actions">${changedParts().length ? `<button type="button" class="dt-more dt-reset" data-dt-reset-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.resetSortAndColumns)}">${icon.undo}</button>` : `<span class="dt-visually-hidden">${esc(L.actions)}</span>`}</th></tr>`;
     // The header only changes with sorting, columns or selection, not as you type: leave it alone when it's the same
     if (headHtml !== lastHead) { head.innerHTML = headHtml; lastHead = headHtml; }
     const selAll = head.querySelector<HTMLInputElement>('[data-dt-select-all]');
-    if (selAll) selAll.indeterminate = onPage > 0 && onPage < shown.length;
+    if (selAll) selAll.indeterminate = onPage > 0 && onPage < pickable.length;
 
     // Only the layout on show is drawn: rows or cards, not both
     shownLayout = layoutNow();
@@ -826,7 +834,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       <div class="dt-bulk-head">
         <span class="dt-bulk-count">${esc(L.selected(selected.size))}</span>
         <span class="dt-bulk-tools">
-          ${layoutNow() === 'cards' && onPage < shown.length ? `<button type="button" class="dt-bulk-clear" data-dt-select-page>${esc(L.selectAll)}</button>` : ''}
+          ${layoutNow() === 'cards' && onPage < pickable.length ? `<button type="button" class="dt-bulk-clear" data-dt-select-page>${esc(L.selectAll)}</button>` : ''}
           <button type="button" class="dt-bulk-clear" data-dt-deselect>${esc(L.clear)}</button>
         </span>
       </div>
@@ -845,7 +853,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     if (naming !== false) { const n = viewsEl.querySelector<HTMLInputElement>('[data-dt-view-name]'); n?.focus(); n?.select(); }
     if (shownLayout === 'rows') freezeColumns(cols);
     // A menu whose row, column or filter has gone with this redraw closes
-    if (current && !stillThere(current)) closeMenu();
+    if (current && !stillThere(current)) closeStale();
     notify();
   }
 
@@ -927,6 +935,32 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       pageSize,
     };
   };
+  // Something to show in a message, whatever it is: JSON if it can be, else its text, else its type
+  const describe = (v: unknown): string => {
+    try { const j = JSON.stringify(v); if (j !== undefined) return j; } catch { /* a bigint, or a loop */ }
+    try { return String(v); } catch { return typeof v; }
+  };
+  // A source's answer: { rows, total } with every row an object with an id (a string, or a finite number). Gives the
+  // rows and total, or what's wrong with it
+  function checkAnswer(res: unknown): { rows: Row[]; n: number } | string {
+    const a = res as { rows?: unknown; total?: unknown } | null | undefined;
+    const raw = a?.total;
+    const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
+    if (!a || typeof a !== 'object' || !Array.isArray(a.rows) || typeof n !== 'number' || !Number.isFinite(n)) {
+      const got = a === null || typeof a !== 'object' ? describe(a) : `{ ${Object.keys(a).join(', ')} }`;
+      return `nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`;
+    }
+    const list = a.rows as unknown[];
+    for (let i = 0; i < list.length; i++) {
+      const r = list[i] as { id?: unknown } | null;
+      if (!r || typeof r !== 'object') return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i} is ${describe(r)}`;
+      const id = r.id;
+      if (!(typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id)))) {
+        return `nice-tables: each row from the source must be an object with an id (a string or number), but row ${i}'s id is ${typeof id === 'bigint' ? `a bigint (${String(id)}n)` : describe(id) ?? typeof id}`;
+      }
+    }
+    return { rows: list as Row[], n };
+  }
   function load(again = false) {
     const q = queryOf();
     const key = JSON.stringify(q);
@@ -956,37 +990,32 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // on the way (a cell renderer, an event) is its own, and shows in the console as usual
     answer.then((res) => {
       if (ask.signal.aborted || signal.aborted) return;
-      // A wrong answer is a failure, with Try again, not a table stuck on Loading
-      const raw: unknown = res?.total;
-      const n = typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
-      if (!res || !Array.isArray(res.rows) || typeof n !== 'number' || !Number.isFinite(n)) {
-        const got = res === null || typeof res !== 'object' ? String(res) : `{ ${Object.keys(res).join(', ')} }`;
-        fail(new TypeError(`nice-tables: the source must resolve to { rows: Row[], total: number }, but it gave ${got}`));
-        return;
-      }
-      // Every row an object with an id (a string, or a finite number), before anything changes
-      const bad = res.rows.findIndex((r) => !r || typeof r !== 'object' || !(typeof r.id === 'string' || (typeof r.id === 'number' && Number.isFinite(r.id))));
-      if (bad >= 0) {
-        fail(new TypeError(`nice-tables: each row from the source must be an object with an id (a string or number), but row ${bad} is ${JSON.stringify(res.rows[bad]) ?? String(res.rows[bad])}`));
-        return;
-      }
+      // A wrong answer is a failure, with Try again, not a table stuck on Loading. Checking it can't throw past here
+      // (an answer with getters that throw, say): that's a wrong answer too
+      let checked: { rows: Row[]; n: number } | string;
+      try { checked = checkAnswer(res); } catch (err) { checked = `nice-tables: the source's answer couldn't be read (${describe(err)})`; }
+      if (typeof checked === 'string') { fail(new TypeError(checked)); return; }
       settle();
-      failed = false;
-      total = Math.max(0, Math.round(n));
-      // Past the last page (rows were taken away, say): go to the last page and ask again
-      const pages = Math.max(1, Math.ceil(total / pageSize));
-      if (page > pages - 1) { page = pages - 1; render(); return; }
-      // The new page goes in as one step: rows, index, what's selected and taken away, then one redraw
-      rows = res.rows;
-      gone.clear();
-      loadedKey = key;
-      loadedFrom = page * pageSize;
-      loadedTotal = total;
-      reindex();
-      for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
-      render();
-      // Menus that show the page count or the rows on show
-      if (current?.kind === 'pages' || current?.kind === 'export') draw();
+      // From here the table is out of Loading, whatever happens: cells and the app's events are guarded, and anything
+      // else that goes wrong is logged rather than left as an unhandled rejection
+      try {
+        failed = false;
+        total = Math.max(0, Math.round(checked.n));
+        // Past the last page (rows were taken away, say): go to the last page and ask again
+        const pages = Math.max(1, Math.ceil(total / pageSize));
+        if (page > pages - 1) { page = pages - 1; render(); return; }
+        // The new page goes in as one step: rows, index, what's selected and taken away, then one redraw
+        rows = checked.rows;
+        gone.clear();
+        loadedKey = key;
+        loadedFrom = page * pageSize;
+        loadedTotal = total;
+        reindex();
+        for (const r of rows) if (selected.has(keyOf(r))) { selected.set(keyOf(r), r); unseen.delete(keyOf(r)); }
+        render();
+        // Menus that show the page count or the rows on show
+        if (current?.kind === 'pages' || current?.kind === 'export') draw();
+      } catch (err) { console.error(err); }
     }, fail);
   }
 
@@ -1030,6 +1059,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
 
   function closeMenu() {
     current = null;
+    delete menu.dataset.dtFor;
     if (menu.hidden || !opener) return;   // already hidden, or already fading out
     opener.setAttribute('aria-expanded', 'false');
     opener = null;
@@ -1269,7 +1299,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const chosen = n ? item('selected', esc(L.selectedRows), n) : '';
     if (source) {
       return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
-        ${chosen}${rows.length && !failed ? item('page', esc(L.currentPage), rows.length) : ''}${config.onExport ? `${item('view', esc(L.currentView), total)}${item('all', esc(L.allRows(plural)))}` : ''}`;
+        ${chosen}${pageRows().length && !failed ? item('page', esc(L.currentPage), pageRows().length) : ''}${config.onExport ? `${item('view', esc(L.currentView), total)}${item('all', esc(L.allRows(plural)))}` : ''}`;
     }
     return `<p class="dt-menu-heading">${esc(L.exportAsCsv)}</p>
       ${chosen}${item('view', esc(L.currentView), results().length)}${item('all', esc(L.allRows(plural)), rows.length)}`;
@@ -1300,7 +1330,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     }
     // The selected rows: all of them (whatever the filters show), in the table's order
     const out = which === 'selected' ? (source ? selectedRows() : sortedEntries().filter((e) => selected.has(keyOf(e.row))).map((e) => e.row))
-      : which === 'page' ? rows.slice()
+      : which === 'page' ? pageRows()
       : which === 'view' ? results().slice() : rows.slice();
     const csv = toCsv(out);
     if (config.onExport) config.onExport(csv, out, request);
@@ -1337,10 +1367,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // filter, its action and some rows for it. Gives the menu (with any rows that went dropped), or null to close it
   function stillThere(c: Menu): Menu | null {
     switch (c.kind) {
-      case 'row': return has(c.id) ? c : null;
+      case 'row': return onShow(c.id) ? c : null;
       case 'choices': {
         if (!actionDefs.some((a) => a.id === c.action)) return null;
-        if (c.fromRow !== undefined) return has(c.fromRow) ? c : null;
+        if (c.fromRow !== undefined) return onShow(c.fromRow) ? c : null;
         const ids = c.ids.filter((k) => !gone.has(k) && (selected.has(k) || byKey.has(k)));
         return ids.length ? { ...c, ids } : null;
       }
@@ -1350,15 +1380,25 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
       default: return c;
     }
   }
+  // Closes a menu whose subject has gone. If focus was in it, it goes to the table's search box (the menu's own button
+  // has usually gone too), not the page's body
+  function closeStale() {
+    const inside = menu.contains(document.activeElement);
+    closeMenu();
+    if (inside) searchInput.focus({ preventScroll: true });
+  }
   // Every redraw of a menu comes through here, so a menu whose subject has gone closes instead
   function draw() {
     if (!current) return;
     const ok = stillThere(current);
-    if (!ok) { closeMenu(); return; }
+    if (!ok) { closeStale(); return; }
     const c = (current = ok);
     const which = c.kind + ('key' in c ? `:${c.key}` : '');
     const scrolled = which === drawn && !menu.hidden ? [...menu.querySelectorAll<HTMLElement>('.dt-menu-list')].map((l) => l.scrollTop) : [];
     drawn = which;
+    // Which row the menu is for, if any: said on the menu, so a test (or the app's own styles) can tell
+    const forRow = c.kind === 'row' ? c.id : c.kind === 'choices' ? c.fromRow : undefined;
+    if (forRow !== undefined) menu.dataset.dtFor = forRow; else delete menu.dataset.dtFor;
     menu.innerHTML =
       c.kind === 'filters' ? filtersRoot(c.q)
       : c.kind === 'sub' ? filterSub(c.key, c.chip, c.q)
@@ -1380,7 +1420,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function open(anchor: HTMLElement, next: Menu, keyboard = false) {
     if (opener === anchor && !menu.hidden) { closeMenu(); return; }
     for (const [k, v] of fetched) if (v === 'failed') fetched.delete(k);
-    current = next;
+    // Nothing to open for a row (or column, or filter) that has gone
+    const ok = stillThere(next);
+    if (!ok) { closeMenu(); return; }
+    current = ok;
     openMenu(anchor);
     draw();
     if (next.kind === 'filters' || next.kind === 'sub') focusSearch();
@@ -1670,7 +1713,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     // A click anywhere else on a row or card, for the app to open it
     } else if (config.onRowClick && !hit('a, button, input, select, textarea, label, [data-dt-resize]') && (el = hit('[data-dt-body] tr, [data-dt-list] li'))) {
       const r = byKey.get(el.querySelector<HTMLElement>('[data-dt-select]')?.dataset.dtSelect ?? '');
-      if (r) config.onRowClick(r, e as MouseEvent);
+      if (r && !gone.has(keyOf(r))) config.onRowClick(r, e as MouseEvent);
     }
   }, { signal });
   root.toggleAttribute('data-row-click', !!config.onRowClick);
@@ -1907,8 +1950,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     setSelection(ids: Id[]) {
       clearSel();
       for (const id of ids) {
-        const k = String(id), r = byKey.get(k);
-        if (r) selected.set(k, r);
+        const k = String(id);
+        // Rows an action has just taken away can't be selected
+        if (gone.has(k)) continue;
+        if (byKey.has(k)) pick(k);
         // Server mode: a row not on this page is kept by its id until it shows up
         else if (source) { selected.set(k, { id }); unseen.add(k); }
       }

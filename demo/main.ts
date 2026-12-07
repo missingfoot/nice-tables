@@ -101,7 +101,8 @@ document.querySelector<HTMLInputElement>('[data-server-fail]')!.addEventListener
 mountTable(document.getElementById('cells')!, projects());
 
 // Avatars and images
-mountTable(document.getElementById('avatars')!, books());
+const avatars = mountTable(document.getElementById('avatars')!, books());
+Object.assign((window as unknown as { demoTables: object }).demoTables, { avatars });
 
 // Settings: a locale for dates and numbers, a page size with choices, and some of the words changed
 mountTable(document.getElementById('settings')!, {
