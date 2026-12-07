@@ -46,7 +46,7 @@ async function run({ seed, steps }) {
 
   // Errors: the intentional ones are expected, anything else fails the run
   const expected = ['The demo letter service is always down', 'The demo server is down', 'the source must resolve to',
-    'A demo value that throws', 'each row from the source must be', 'a cell renderer threw'];
+    'each row from the source must be', 'nice-tables: the cell renderer for column "doctor" threw; showing a dash instead'];
   const errors = [];
   const note = (text) => { if (!expected.some((e) => text.includes(e))) errors.push(text); };
   const was = console.error;
@@ -61,6 +61,7 @@ async function run({ seed, steps }) {
   const original = T.control.getRows().slice();
   const log = [];
   const held = { answers: false, actions: false };
+  let typed = false;   // a search typed since the last settling, so settling waits out its pause
   const hold = (w) => { src.hold(w); held[w] = true; };
   const release = (w) => { src.release(w); held[w] = false; };
 
@@ -78,6 +79,7 @@ async function run({ seed, steps }) {
     [4, 'type a search', (x) => {
       const box = q(x, '[data-dt-search]');
       const term = pickOf(['', 'a', 'an', 'lau', 'laur', 'zzz', 'e']);
+      typed = true;
       for (let i = 1; i <= term.length || i === 1; i++) { box.value = term.slice(0, i); box.dispatchEvent(new Event('input', { bubbles: true })); if (!term) break; }
     }],
     [3, 'filter', (x) => x.t.setState({ filters: chance(0.3) ? {} : { urgency: [pickOf(['Critical', 'High', 'Standard'])], ...(chance(0.4) ? { status: [pickOf(['Booked', 'In progress', 'Unassigned'])] } : {}) } })],
@@ -94,8 +96,8 @@ async function run({ seed, steps }) {
     [4, 'let answers go', () => release('answers')],
     [3, 'hold actions', () => hold('actions')],
     [4, 'let actions go', () => release('actions')],
-    [2, 'flip a server switch', () => { const k = pickOf(['fail', 'malformed', 'nullRow', 'throwing']); src[k] = !src[k]; }],
-    [3, 'server switches off', () => { src.fail = src.malformed = src.nullRow = src.throwing = false; }],
+    [2, 'flip a server switch', () => { const k = pickOf(['fail', 'malformed', 'nullRow', 'bigintId', 'throwing']); src[k] = !src[k]; }],
+    [3, 'server switches off', () => { src.fail = src.malformed = src.nullRow = src.bigintId = src.throwing = false; }],
     [2, 'Try again', (x) => click(q(x, '[data-dt-retry]'))],
     [2, 'setRows', (x) => {
       if (x.server) { x.t.setRows([]); return; }
@@ -130,6 +132,8 @@ async function run({ seed, steps }) {
       const sel = x.t.getSelection();
       if (sel.some((id) => id === undefined || id === null)) return `${x.name}: getSelection has nothing in it`;
       if (x.t.getSelectedRows().some((r) => !r || typeof r !== 'object' || r.id === undefined)) return `${x.name}: getSelectedRows has a non-row`;
+      // A row an action has taken away (its box off until the page comes again) is never selected
+      if (sel.some((id) => q(x, `[data-dt-body] [data-dt-select="${CSS.escape(String(id))}"]`)?.disabled)) return `${x.name}: a row taken away is selected`;
       const bulk = q(x, '[data-dt-bulk]');
       if (sel.length ? bulk.hidden || !q(x, '.dt-bulk-count').textContent.startsWith(`${sel.length} `) : !bulk.hidden) return `${x.name}: bulk bar says ${bulk.hidden ? 'nothing' : q(x, '.dt-bulk-count').textContent}, selection has ${sel.length}`;
       const busy = x.root.getAttribute('aria-busy') === 'true';
@@ -142,9 +146,10 @@ async function run({ seed, steps }) {
       if (x.server && shown.join() !== [...have].join() && shown.length) return `${x.name}: rows on show aren't the page the table has`;
       const m = /^(\d+)–(\d+) of (\d+)$/.exec(q(x, '[data-dt-range]').textContent);
       if (m && (+m[2] - +m[1] + 1 !== shown.length || +m[2] > +m[3])) return `${x.name}: range ${m[0]} with ${shown.length} rows on show`;
-      // An open menu's subject is there: a row menu's row is on show (a menu fading out has no opener)
-      const opener = x.root.querySelector('[aria-expanded="true"]');
-      if (opener?.dataset.dtRow !== undefined && !menuOf(x).hidden && !shown.includes(opener.dataset.dtRow)) return `${x.name}: a row menu open for a row not on show`;
+      // An open menu's subject is there: the row a menu is for (data-dt-for, gone once it closes) is on show
+      // (or, failing that, the row of the button it opened from)
+      const forRow = menuOf(x).dataset.dtFor ?? x.root.querySelector('[data-dt-row][aria-expanded="true"]')?.dataset.dtRow;
+      if (forRow !== undefined && !menuOf(x).hidden && !shown.includes(forRow)) return `${x.name}: a menu open for row ${forRow}, not on show`;
     }
     const empty = T.applied.find((a) => a.rows === 0);
     if (empty) return `${empty.table}: ${empty.action} applied to no rows`;
@@ -155,12 +160,13 @@ async function run({ seed, steps }) {
   async function settle() {
     release('answers');
     release('actions');
-    src.fail = src.malformed = src.nullRow = src.throwing = false;
+    src.fail = src.malformed = src.nullRow = src.bigintId = src.throwing = false;
     for (let i = 0; i < 300; i++) {
       await tick(10);
       if (tables.every((x) => !x.root.hasAttribute('data-loading') && !x.root.hasAttribute('aria-busy'))) break;
     }
-    await tick(150);   // the search's pause, in case one was typed last
+    // Longer than the longest search pause (250ms in server mode), if a search was typed
+    if (typed) { await tick(300); typed = false; }
     for (let i = 0; i < 300 && tables.some((x) => x.root.hasAttribute('data-loading') || x.root.hasAttribute('aria-busy')); i++) await tick(10);
     for (const x of tables) {
       if (x.root.hasAttribute('aria-busy')) return `${x.name}: aria-busy with nothing under way`;
