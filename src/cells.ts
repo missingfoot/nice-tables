@@ -147,15 +147,14 @@ export type DateFormat = keyof typeof dateFormats | 'short' | 'medium' | 'long' 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 const named = (d: Date, locale: string, options: Intl.DateTimeFormatOptions) => formatter<Intl.DateTimeFormat>('d', locale, { ...options, timeZone: 'UTC' }).format(d);
 // A month's name on its own (the stand-alone form), kept per locale, form and month. Patterns put words together as
-// written: for a month that changes form next to a day (Polish, Russian, Czech), use a locale style instead
-// The cache is only for the Gregorian calendar: in another (Persian, say) a Gregorian month isn't one of its months
+// written: for a month that changes form next to a day (Polish, Russian, Czech), use a locale style instead. Patterns
+// are always in the Gregorian calendar, like their day and year numbers, so the name is the Gregorian month's in
+// every locale (for the locale's own calendar, use a locale style)
 const months = new Map<string, string>();
 const monthName = (d: Date, locale: string, form: 'long' | 'short') => {
-  const f = formatter<Intl.DateTimeFormat>('d', locale, { month: form, timeZone: 'UTC' });
-  if (f.resolvedOptions().calendar !== 'gregory') return f.format(d);
   const key = `${locale}|${form}|${d.getUTCMonth()}`;
   let s = months.get(key);
-  if (s === undefined) months.set(key, (s = f.format(d)));
+  if (s === undefined) months.set(key, (s = formatter<Intl.DateTimeFormat>('d', locale, { month: form, calendar: 'gregory', timeZone: 'UTC' }).format(d)));
   return s;
 };
 // Each token, in UTC; month and day names in the table's locale, numbers in Latin digits

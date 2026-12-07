@@ -41,7 +41,7 @@ export type Column = {
   /** What filters match, if not the value: one value or several (any of them can match) */
   filterValue?: (row: Row) => string | string[];
   /** What goes in the CSV export, if not the value */
-  exportValue?: (row: Row) => string | number | Date | Value[] | null | undefined;
+  exportValue?: (row: Row) => string | number | Date | (string | number | Date | null | undefined)[] | null | undefined;
 };
 
 /** What a card's hooks return: text (shown as it is, not as HTML), a DOM node, or nothing */
@@ -330,29 +330,37 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // Dates are numbers and Dates only (0.2): a date column that holds text or other objects says so, once per column.
   // Other date columns with a sortValue or filterValue hook are left alone (their placeholders, like 'TBC', are on
   // purpose), but never config.date's column: its filter, card corner and export don't use those hooks. Each time the
-  // rows change (setRows, a server page), until it has warned, a column's values in the first 200 rows are looked at.
-  // A value is wrong if it's there (not null, undefined or '') and isn't a date: text, an object, true, NaN, or a
-  // number out of range (milliseconds in a column of seconds, say)
+  // rows change (setRows, a server page), until it has warned, the first 200 values found in a column are looked at.
+  // A value is wrong if it's there (not null, undefined, '' or NaN) and isn't a date: text, an object, true or false,
+  // a number out of range, or one over 1e11 in a column of seconds (milliseconds, surely)
   const dateKeys = [...new Set([dateKey, ...columns.filter((c) => c.type === 'date').map((c) => c.key)])]
     .filter((k) => k && (k === dateKey || !columns.some((c) => c.key === k && (c.sortValue || c.filterValue))));
   const warnedDates = new Set<string>();
   const unitFor = (key: string) => columns.find((c) => c.key === key)?.unit ?? (key === dateKey ? config.date?.unit : undefined);
+  // A number over 1e11 in a column of seconds is clearly milliseconds (1e11 seconds is the year 5138)
   const notDate = (v: unknown, key: string) => {
-    try { return Number.isNaN(dateOf(v, unitFor(key))); } catch { return true; }   // a value that throws when looked at isn't a date
+    try {
+      const unit = unitFor(key);
+      if (unit === 'seconds' && typeof v === 'number' && Math.abs(v) > 1e11) return true;
+      return Number.isNaN(dateOf(v, unit));
+    } catch { return true; }   // a value that throws when looked at isn't a date
   };
   const checkDates = () => {
     for (const key of dateKeys) {
       if (warnedDates.has(key)) continue;
-      let bad = false;
-      for (let i = 0; i < rows.length && i < 200; i++) {
+      // Up to 200 values, looking through at most 5,000 rows; nothing (null, undefined, '' or NaN, as Date.parse
+      // gives for a missing date) doesn't count
+      let bad = false, found = 0;
+      for (let i = 0; i < rows.length && i < 5000 && found < 200; i++) {
         let v: unknown;
         try { v = rows[i][key]; } catch { bad = true; break; }
-        if (v === null || v === undefined || v === '') continue;
+        if (v === null || v === undefined || v === '' || (typeof v === 'number' && Number.isNaN(v))) continue;
+        found++;
         if (notDate(v, key)) { bad = true; break; }
       }
       if (!bad) continue;
       warnedDates.add(key);
-      console.warn(`nice-tables: column "${key}" has values that aren't dates (text or objects); store a timestamp or a Date (see README: Dates)`);
+      console.warn(`nice-tables: column "${key}" has values that aren't dates (text, objects, true/false or out-of-range numbers); store a timestamp or a Date (see README: Dates)`);
     }
   };
   const reindex = () => { byKey = new Map(rows.map((r) => [keyOf(r), r])); dataVersion++; checkDates(); };
@@ -1395,22 +1403,21 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const stored = (v: unknown): string | number => {
       try {
         if (v === null || v === undefined) return '';
-        if (typeof v === 'number') return v;
+        if (typeof v === 'number') return Number.isFinite(v) ? v : '';
         return inert(textOfValue(v, '; '));
       } catch { return ''; }
     };
     const value = (c: Column, r: Row): string | number => {
       // The app's exportValue first (a Date or list in it is written as stored ones are); if it throws, the column's
       // value as usual (and the console says so, once)
-      if (c.exportValue) {
-        const failed = {};
-        const x = guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "the column's value");
-        if (x !== failed) return stored(x);
-      }
-      let v: Value;
-      try { v = r[c.key]; } catch { return ''; }
+      let v: unknown;
+      const failed = {};
+      const x = c.exportValue ? guard(`the exportValue hook for column "${c.key}"`, () => c.exportValue!(r) as unknown, failed, "the column's value") : failed;
+      if (x !== failed) v = x;
+      else { try { v = r[c.key]; } catch { return ''; } }
       // Dates in ISO 8601 (UTC), whatever their dateFormat: YYYY-MM-DD at midnight, else in full, as
-      // 2025-03-01T09:30:00.000Z (Dates in other columns are written the same way)
+      // 2025-03-01T09:30:00.000Z (Dates in other columns, and a number or Date from exportValue in a date column,
+      // are written the same way)
       let t = NaN;
       try { t = isDateCol(c.key) ? dateAt(v, c.key) : NaN; } catch { /* not a date */ }
       if (Number.isFinite(t)) return inert(isoText(t));

@@ -137,16 +137,12 @@ check('patterns use a month\'s name on its own, and numbers in Latin digits; loc
     ['en-GB', 'ukLong', sep, '3 September 2025'], ['pl-PL', 'long', sep, '3 września 2025'], ['ru-RU', 'long', sep, '3 сентября 2025 г.']];
   for (const [l, f, t, w] of cases) expect(formatDate(t, f, l) === w, `${l} ${f}: ${formatDate(t, f, l)}, not ${w}`);
 });
-check('month names in another calendar (Persian) are worked out per date, whichever date comes first', () => {
-  const a = Date.UTC(2025, 8, 25), b = Date.UTC(2025, 8, 3);
-  const own = (t, form) => new Intl.DateTimeFormat('fa-IR', { month: form, timeZone: 'UTC' }).format(t);
-  expect(own(a, 'long') !== own(b, 'long'), 'the two dates should be in different Persian months');
-  for (const [locale, order] of [['fa-IR', [a, b]], ['fa-IR-u-nu-latn', [b, a]]]) {
-    for (const t of order) for (const [tok, form] of [['MMMM', 'long'], ['MMM', 'short']]) {
-      const want = new Intl.DateTimeFormat(locale, { month: form, timeZone: 'UTC' }).format(t);
-      expect(formatDate(t, tok, locale) === want, `${locale} ${tok} ${new Date(t).toISOString()}: ${formatDate(t, tok, locale)}, not ${want}`);
-    }
-  }
+check('patterns are always Gregorian: the month name too, in a locale with another calendar', () => {
+  const a = Date.UTC(2025, 8, 3), b = Date.UTC(2025, 8, 25);
+  const sep = new Intl.DateTimeFormat('fa-IR', { month: 'long', calendar: 'gregory', timeZone: 'UTC' }).format(a);
+  for (const [t, w] of [[a, `3 ${sep} 2025`], [b, `25 ${sep} 2025`], [a, `3 ${sep} 2025`]]) expect(formatDate(t, 'D MMMM YYYY', 'fa-IR') === w, `fa-IR: ${formatDate(t, 'D MMMM YYYY', 'fa-IR')}, not ${w}`);
+  expect(formatDate(b, 'D MMMM YYYY', 'en-GB-u-ca-islamic') === '25 September 2025', `islamic: ${formatDate(b, 'D MMMM YYYY', 'en-GB-u-ca-islamic')}`);
+  expect(formatDate(b, 'D MMMM YYYY', 'ar-SA') === formatDate(a, 'D MMMM YYYY', 'ar-SA').replace(/^3/, '25'), 'ar-SA');
 });
 check('formatDate: no date is \'\', and a format that isn\'t one is the default', () => {
   for (const t of [NaN, Infinity, -Infinity]) expect(formatDate(t, 'DD.MM.YYYY') === '' && formatDate(t) === '', `${t}`);

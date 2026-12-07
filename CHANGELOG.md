@@ -33,4 +33,4 @@ Not yet released.
 - Number, money, stars, progress and date cells show a dash for an empty value, not 0.
 - Rows with nothing to sort by go last in both directions.
 - Menus close when the row they are for has gone; actions run one at a time on current rows.
-- Export makes text that a spreadsheet would run as a formula inert (headers, phone numbers and long-year dates too; only plain numbers are left alone), quotes fields with semicolons or tabs, and a throwing `exportValue` falls back to the column's value.
+- Export makes text that a spreadsheet would run as a formula inert (headers, phone numbers and long-year dates too; only plain numbers are left alone), quotes fields with semicolons or tabs (the file is comma-separated: in semicolon locales, import it through Data > From Text/CSV), and a throwing `exportValue` falls back to the column's value.
