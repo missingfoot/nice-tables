@@ -81,9 +81,11 @@ export function ratioOf(r: string | number | undefined, fallback = 1): number {
  *  Browsers ignore control characters and spaces at the start and tabs and line breaks anywhere ("java\tscript:"),
  *  so the scheme is checked with all of those taken out */
 export const safeHref = (href: string): string => {
-  const bare = String(href ?? '').replace(/[\u0000-\u0020\u007f-\u009f]/g, '');
+  // Check exactly what will be returned: trimming after the check would let "\u00a0javascript:" through
+  const out = String(href ?? '').trim();
+  const bare = out.replace(/[\u0000-\u0020\u007f-\u009f]/g, '');
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(bare)?.[1].toLowerCase();
-  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme) ? String(href ?? '').trim() : '';
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme) ? out : '';
 };
 /** Nothing to show: no value, or an empty one. Number cells show a dash for it rather than 0 */
 const blank = (v: Value) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);

@@ -18,6 +18,8 @@ check('links refuse javascript:, data: and vbscript:, however they are disguised
     'java\rscript:alert(1)', '\u0001javascript:alert(1)', '\u0000javascript:alert(1)', '\u001fjavascript:alert(1)',
     'jav\u0009ascript:alert(1)', '  \t\njavascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)',
     'javascript\t:alert(1)',
+    // Spaces JavaScript's trim() removes but a control-character strip doesn't
+    '\u00a0javascript:alert(1)', '\ufeffjavascript:alert(1)', '\u2028javascript:alert(1)', '\u3000javascript:alert(1)',
   ];
   for (const href of bad) {
     const html = out(cells.link({ href: () => href, text: () => 'x' }), 'x');
