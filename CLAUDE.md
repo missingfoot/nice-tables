@@ -32,13 +32,12 @@ A config-driven data table with no runtime dependencies: plain TypeScript (`moun
 ## How changes are made
 
 - Every bug fix comes with a test that fails before the fix and passes after.
-- Larger changes get an independent code review (one that only sees the diff) before they're merged. 0.2 went through seven rounds.
+- Larger changes get an independent code review (one that only sees the diff) before they're merged. 0.2.0 took 13 review rounds and 0.2.1 took 11.
 - `main` only gets reviewed work. Work in progress lives on a branch.
 - Write in plain British English, in comments and docs alike.
 
 ## Status
 
-- 0.2.0 is on `main` (13 review rounds). Known small issues are GitHub issues #1–#9; #1–#3 (crashes from odd values or throwing hooks) come first, in 0.2.1.
-- 0.2.1 (fixes for #1–#6) is on the local branch `fix-0.2.1`, not yet reviewed or pushed.
+- 0.2.1 is on `main`. Open issues are on GitHub (#7–#16); #10 (labels as markup) is a 0.3 decision.
 - The package isn't published to npm yet; install from GitHub with `npm i github:missingfoot/nice-tables`.
-- After 0.2 merges, jamessparkes.com switches from its own copy of the table to this package, keeping only its site-specific extras.
+- Next, jamessparkes.com switches from its own copy of the table to this package, keeping only its site-specific extras.
