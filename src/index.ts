@@ -11,7 +11,7 @@ export type {
   Action, CardContent, Column, DateFilter, ExportRequest, Filter, FilterCondition, Id, Row, SavedView, Sort, TableConfig,
   TableInstance, TablePage, TableQuery, TableState, TableStateInput, Value, ViewPreset, ViewState,
 } from './engine';
-export { cells, dateOf, escape, html, type CellContent, type CellContext, type CellRenderer, type CellType, type ImageOptions } from './cells';
+export { cells, dateFormats, dateOf, escape, formatDate, type DateFormat, type DateUnit, html, type CellContent, type CellContext, type CellRenderer, type CellType, type ImageOptions } from './cells';
 export { defaultLabels, type Labels } from './labels';
 export { tableMarkup } from './markup';
 

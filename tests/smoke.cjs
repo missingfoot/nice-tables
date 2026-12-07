@@ -594,6 +594,45 @@ async function until(fn, ms = 3000) {
     });
     expect(n === '1,2', `Today shows rows ${n}`);
   });
+  await check('a date column\'s pattern and unit (seconds): cell, search, contains, date chip, card corner; export stays ISO', async () => {
+    const got = await page.evaluate(() => {
+      const el = document.createElement('div');
+      document.body.append(el);
+      let csv = '';
+      const born = 625104000;   // 23 Oct 1989, in seconds
+      const t = window.demoTables.mountTable(el, {
+        name: 'Patterns', noun: ['row', 'rows'], title: 'name', layout: 'rows',
+        columns: [{ key: 'name', label: 'Name' }, { key: 'born', label: 'Born', type: 'date', dateFormat: 'DD.MM.YYYY' }, { key: 'seen', label: 'Seen', type: 'date', dateFormat: 'monthYear' }],
+        rows: [{ id: 1, name: 'Ada', born, seen: Date.UTC(1989, 9, 2) }, { id: 2, name: 'Bo', born: born + 40 * 86400, seen: Date.UTC(1990, 0, 2) }],
+        search: ['name', 'born', 'seen'], filters: [], tone: {}, sort: { key: 'name', dir: 1 }, views: [], actions: [], card: {},
+        date: { key: 'born', label: 'Born', unit: 'seconds', today: Date.UTC(1990, 0, 1), earliest: Date.UTC(1980, 0, 1) },
+        onExport: (text) => { csv = text; },
+      });
+      const ids = () => [...el.querySelectorAll('[data-dt-body] [data-dt-row]')].map((b) => b.dataset.dtRow).join();
+      try {
+        const cell = [...el.querySelector('[data-dt-body] tr').children].map((td) => td.textContent.trim()).find((x) => /\d\./.test(x));
+        const found = {};
+        for (const q of ['23.10', 'oct 1989', '1989-10-23', String(born)]) { t.setState({ search: q }); found[q] = ids(); }
+        t.setState({ search: '', filters: { born: { op: 'has', text: '23.10.1989' } } });
+        const contains = ids();
+        t.setState({ filters: {}, dates: { preset: 'custom', from: '1989-10-23', to: '1989-10-30' } });
+        const chip = el.querySelector('[data-dt-chip="born"] .dt-chip-value')?.textContent ?? '';
+        const ranged = ids();
+        t.setState({ dates: { preset: '' }, layout: 'cards' });
+        const corner = el.querySelector('.dt-list-date')?.textContent.trim();
+        t.setState({ layout: 'rows' });
+        el.querySelector('[data-dt-open="export"]').click();
+        el.querySelector('[data-dt-export="view"]')?.click();
+        return { cell, found, contains, chip, ranged, corner, csv };
+      } finally { t.destroy(); el.remove(); }
+    });
+    expect(got.cell === '23.10.1989', `cell: ${got.cell}`);
+    expect(got.found['23.10'] === '1' && got.found['oct 1989'] === '1' && got.found['1989-10-23'] === '1' && got.found[String(625104000)] === '', `search: ${JSON.stringify(got.found)}`);
+    expect(got.contains === '1', `contains: ${got.contains}`);
+    expect(got.chip.includes('23.10.1989 – 30.10.1989') && got.ranged === '1', `chip: ${got.chip}, rows ${got.ranged}`);
+    expect(got.corner === '23.10.1989', `corner: ${got.corner}`);
+    expect(got.csv.includes('1989-10-23') && got.csv.includes('1989-12-02') && !got.csv.includes('625104000') && !got.csv.includes('23.10.1989'), `csv: ${got.csv}`);
+  });
   await check('Today includes a time later that day (2026-12-02T09:30Z)', async () => {
     const n = await page.evaluate(() => {
       const t = window.demoTables.control;

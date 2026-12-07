@@ -206,7 +206,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `source` | `(query: TableQuery) => Promise<TablePage>` | Server mode: fetches one page at a time. Give this or `rows`. See [Server mode](#server-mode). |
 | `columns` | `Column[]` | The columns, in order. See below. |
 | `filters` | `Filter[]` | Columns with a list of values to pick from. Any column can still be filtered by text. |
-| `date` | `{ key, label, today, earliest }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today` (any time on the current day). Its values are dates (see [Dates](#dates)): rows without one are left out while dates are chosen, and sort last. Optional. |
+| `date` | `{ key, label, today, earliest, unit? }` | The date column, if there is one, filtered with presets or a custom range from `earliest` up to `today` (any time on the current day). `today` and `earliest` are in milliseconds; `unit: 'seconds'` says the column's numbers are seconds, unless the column sets its own `unit`. Its values are dates (see [Dates](#dates)): rows without one are left out while dates are chosen, and sort last. Optional. |
 | `tone` | `Record<string, string>` | Badge and dot colours by value: `blue`, `green`, `yellow`, `orange`, `red`, `purple` or `grey` (the default). |
 | `rank` | `Record<string, Record<string, number>>` | Sort orders for columns that aren't alphabetical, like urgency: `{ urgency: { Critical: 0, High: 1, Standard: 2 } }`. Optional. |
 | `search` | `string[]` | Which columns the search box looks in. |
@@ -236,6 +236,8 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `render` | `(value, row, ctx) => string \| Node` | Draws the cell, in place of `type`. A string is trusted HTML; a node is put in the cell. Optional. |
 | `empty` | `Value` | A value shown as a dash, like "Unassigned" or an unrated 0. Optional. |
 | `format` | `(v: Value, row: Row) => string` | How a text cell shows the value, like "12 h". Text filters match both the stored and the shown value. Optional. |
+| `dateFormat` | `DateFormat` | How a date column's dates read: a named format, a locale style, `'relative'` or a pattern (see [Dates](#dates)). The default is "2 Dec". Optional. |
+| `unit` | `'ms' \| 'seconds'` | What a number in a date column counts: milliseconds (the default) or seconds since 1970. Optional. |
 | `align` | `'left' \| 'center' \| 'right'` | Where the value sits. Numbers and money default to the right. Optional. |
 | `width` | `number` | A starting width in pixels. Dragging the header's edge still changes it. Optional. |
 | `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Rows with nothing to sort by (no value, an empty string or list, or NaN) go last, whichever way the sort runs. Optional. |
@@ -290,7 +292,7 @@ The built-in cells, each a function that returns a renderer (the column `type` u
 | --- | --- |
 | `cells.text()` | The value as text, through the column's `format`. |
 | `cells.badge()` | The value on a coloured pill (see `tone`). |
-| `cells.date(options?)` | A date (see [Dates](#dates)) like "27 Nov" by default; `options` are `Intl.DateTimeFormat` options (always UTC). Text that isn't a date is shown as it is. |
+| `cells.date(format?)` | A date (see [Dates](#dates)) in the column's `dateFormat`, or "27 Nov" without one. `format` can be a named format, a locale style, `'relative'`, a pattern or `Intl.DateTimeFormat` options (always UTC). Text that isn't a date is shown as it is. |
 | `cells.number(options?)` | A number in the table's locale; `options` are `Intl.NumberFormat` options. |
 | `cells.currency(code = 'GBP', options?)` | Money, in whole units unless `options` give `minimumFractionDigits` or `maximumFractionDigits`. |
 | `cells.rating({ max = 5 })` | Stars for a number from 0 to `max`. |
@@ -306,7 +308,9 @@ A renderer that throws doesn't break the table: its cell shows a dash, and the c
 
 ### Dates
 
-A date is a timestamp in milliseconds (a finite number within what a `Date` can hold, ±8.64e15) or a valid `Date` (from any window or frame). Nothing else is a date: strings, including ISO strings, and dayjs, moment or Luxon objects are not. Convert them when you load the rows:
+Store a date as a timestamp or a `Date`, then pick how it reads.
+
+A date is a number (milliseconds since 1970, or seconds with `unit: 'seconds'` on the column or on `config.date`) within what a `Date` can hold, or a valid `Date` (from any window or frame). Nothing else is a date: strings, including ISO strings, and dayjs, moment or Luxon objects are not. Convert them when you load the rows:
 
 ```ts
 rows.map((row) => ({ ...row, received: Date.parse(row.received) }))   // an ISO string; or new Date(row.received)
@@ -315,9 +319,86 @@ rows.map((row) => ({ ...row, received: row.received.valueOf() }))     // dayjs o
 
 `Date.parse` reads an ISO date on its own (`'2025-03-01'`) as UTC, but a date and time without an offset (`'2025-03-01T09:30'`) as local time, so add `'Z'` if it's UTC.
 
-A value that isn't a date is shown as text, sorts last in a date sort and is left out while dates are chosen. Nothing about it throws. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export (as YYYY-MM-DD) all read dates this way, and so can you: `dateOf(value)` (exported) gives the timestamp, or `NaN` for no date.
+A column's `dateFormat` sets how its dates read, everywhere the table shows them: the cells, the card corner and the date filter's chip. Without one they read "2 Dec". It can be a pattern, a named format, a locale style or `'relative'`:
 
-The date filter's range includes both its first and last days, whatever the time on them, and `today` can be any time on the current day. A date column's search text, and what its "contains" filters look in, is the date as YYYY-MM-DD and as day and month ("2 Dec"). Elsewhere, a `Date` in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
+```ts
+{ key: 'born', label: 'Born', type: 'date', dateFormat: 'DD.MM.YYYY' }   // 23.10.1989
+{ key: 'born', label: 'Born', type: 'date', dateFormat: 'ukLong' }       // 23 October 1989
+{ key: 'born', label: 'Born', type: 'date', dateFormat: 'medium' }       // 23 Oct 1989 in en-GB, Oct 23, 1989 in en-US
+```
+
+A pattern is made of these tokens. Dates are always read in UTC; month and day names are in the table's `locale`.
+
+| Token | 23 Oct 1989 14:05:09 | 5 Mar 2024 00:07:03 |
+| --- | --- | --- |
+| `YYYY` | 1989 | 2024 |
+| `YY` | 89 | 24 |
+| `Q` (quarter) | 4 | 1 |
+| `MMMM` | October | March |
+| `MMM` | Oct | Mar |
+| `MM` | 10 | 03 |
+| `M` | 10 | 3 |
+| `DD` | 23 | 05 |
+| `D` | 23 | 5 |
+| `dddd` | Monday | Tuesday |
+| `ddd` | Mon | Tue |
+| `HH` | 14 | 00 |
+| `H` | 14 | 0 |
+| `hh` | 02 | 12 |
+| `h` | 2 | 12 |
+| `mm` | 05 | 07 |
+| `ss` | 09 | 03 |
+| `A` | PM | AM |
+
+Anything in square brackets is written as it is (`'D [of] MMMM'` gives "23 of October"), and so is anything that isn't a token, such as spaces, `/`, `.`, `,` and `:`. Put words in brackets, since their letters may be tokens.
+
+The named formats are in `dateFormats` (exported), so you can pick one by name or copy its pattern:
+
+| Name | Pattern | 23 Oct 1989 14:05 |
+| --- | --- | --- |
+| `ukShort` | `DD/MM/YYYY` | 23/10/1989 |
+| `usShort` | `MM/DD/YYYY` | 10/23/1989 |
+| `iso` | `YYYY-MM-DD` | 1989-10-23 |
+| `dots` | `DD.MM.YYYY` | 23.10.1989 |
+| `dashes` | `DD-MM-YYYY` | 23-10-1989 |
+| `ukShortYear` | `DD/MM/YY` | 23/10/89 |
+| `usShortYear` | `M/D/YY` | 10/23/89 |
+| `dayMonthYear` | `D MMM YYYY` | 23 Oct 1989 |
+| `monthDayYear` | `MMM D, YYYY` | Oct 23, 1989 |
+| `ukLong` | `D MMMM YYYY` | 23 October 1989 |
+| `usLong` | `MMMM D, YYYY` | October 23, 1989 |
+| `ukFull` | `dddd D MMMM YYYY` | Monday 23 October 1989 |
+| `usFull` | `dddd, MMMM D, YYYY` | Monday, October 23, 1989 |
+| `weekdayDayMonth` | `ddd D MMM` | Mon 23 Oct |
+| `monthYear` | `MMM YYYY` | Oct 1989 |
+| `longMonthYear` | `MMMM YYYY` | October 1989 |
+| `monthYearNumbers` | `MM/YY` | 10/89 |
+| `dayMonth` | `D MMM` | 23 Oct |
+| `time` | `HH:mm` | 14:05 |
+| `time12` | `h:mm A` | 2:05 PM |
+| `timeSeconds` | `HH:mm:ss` | 14:05:09 |
+| `ukDateTime` | `DD/MM/YYYY HH:mm` | 23/10/1989 14:05 |
+| `usDateTime` | `MMM D, YYYY h:mm A` | Oct 23, 1989 2:05 PM |
+| `isoDateTime` | `YYYY-MM-DD HH:mm` | 1989-10-23 14:05 |
+| `year` | `YYYY` | 1989 |
+| `quarter` | `[Q]Q YYYY` | Q4 1989 |
+
+The locale styles follow the table's `locale`, as `Intl.DateTimeFormat`'s `dateStyle` does:
+
+| Style | en-GB | en-US |
+| --- | --- | --- |
+| `short` | 23/10/1989 | 10/23/89 |
+| `medium` | 23 Oct 1989 | Oct 23, 1989 |
+| `long` | 23 October 1989 | October 23, 1989 |
+| `full` | Monday, 23 October 1989 | Monday, October 23, 1989 |
+
+`'relative'` counts whole days from `config.date.today` (or now, without one) in the table's locale: "today", "yesterday", "3 days ago", "in 2 weeks", "last month", "next year". Days up to a week are counted in days, then weeks, months (of 30 days) and years.
+
+`formatDate(timestamp, format?, locale?, today?)` (exported) formats a timestamp the same way.
+
+A value that isn't a date is shown as text, sorts last in a date sort and is left out while dates are chosen. Nothing about it throws. The date filter, sorting by a date column, the newest-first tie-break, the card corner, `cells.date` and export all read dates this way, and so can you: `dateOf(value, unit?)` (exported) gives the timestamp in milliseconds, or `NaN` for no date.
+
+The date filter's range includes both its first and last days, whatever the time on them, and `today` can be any time on the current day. A date column's search text, and what its "contains" filters look in, is the date as YYYY-MM-DD and as it reads in the column's `dateFormat` (as day and month, "2 Dec", without one; a relative date is found by its day and month too). So with `'DD.MM.YYYY'`, searching "23.10" finds 23 October, and with `monthYear`, "Oct 1989" does. Export writes dates as YYYY-MM-DD whatever their `dateFormat` (see [Export](#export)). Elsewhere, a `Date` in a cell, the search, a "contains" filter or an export is written as YYYY-MM-DD, or in full ISO form when it has a time of day, rather than as its long text.
 
 ### Cards
 
@@ -391,7 +472,7 @@ Actions change the table's own copy of the data. To save changes elsewhere, do i
 
 ### Export
 
-Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD and other values as stored. It offers the selected rows (when there are any: all of them, in the table's order, even ones the search or filters hide), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
+Export makes a CSV of the columns on show, in their order, with dates as YYYY-MM-DD (or full ISO, such as `2025-03-01T09:30:00.000Z`, when they have a time of day) and other values as stored. A date column's `dateFormat` doesn't change this: spreadsheets read ISO dates as dates in every locale, but would read `03/04/2025` either way round. It offers the selected rows (when there are any: all of them, in the table's order, even ones the search or filters hide), the current view (the search and filters applied) or every row. Without `onExport`, it downloads as `<plural noun>.csv`.
 
 `onExport(csv, rows, request)` gets the CSV, the rows in it, and an `ExportRequest`:
 

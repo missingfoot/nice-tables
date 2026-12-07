@@ -1,7 +1,7 @@
 // Unit tests for the parts that don't need a browser: the built-in cells. Runs on the built package (dist), with
 // `npm test` (after the build). Plain Node, no test framework
 import vm from 'node:vm';
-import { cells, dateOf, defaultLabels } from '../dist/index.js';
+import { cells, dateFormats, dateOf, defaultLabels, formatDate } from '../dist/index.js';
 
 const results = [];
 function check(name, fn) {
@@ -65,6 +65,69 @@ check('Dates in text, badge and tags cells show as ISO dates, not their long tex
 });
 check('a badge shows a list joined with commas, as the text cell does', () => {
   expect(out(cells.badge(), ['a', 'b']).includes('>a, b<'), `badge: ${out(cells.badge(), ['a', 'b'])}`);
+});
+console.log('Date formats');
+const at = Date.UTC(1989, 9, 23, 14, 5, 9);
+const early = Date.UTC(2024, 2, 5, 0, 7, 3);   // single-digit day, month, hour and minute
+check('every token, in UTC', () => {
+  const want = { YYYY: ['1989', '2024'], YY: ['89', '24'], Q: ['4', '1'], MMMM: ['October', 'March'], MMM: ['Oct', 'Mar'], MM: ['10', '03'], M: ['10', '3'],
+    DD: ['23', '05'], D: ['23', '5'], dddd: ['Monday', 'Tuesday'], ddd: ['Mon', 'Tue'], HH: ['14', '00'], H: ['14', '0'], hh: ['02', '12'], h: ['2', '12'],
+    mm: ['05', '07'], ss: ['09', '03'], A: ['PM', 'AM'] };
+  for (const [token, [a, b]] of Object.entries(want)) {
+    expect(formatDate(at, token) === a, `${token}: ${formatDate(at, token)}, not ${a}`);
+    expect(formatDate(early, token) === b, `${token} (early): ${formatDate(early, token)}, not ${b}`);
+  }
+});
+check('[brackets] are literal, and so is anything that isn\'t a token', () => {
+  const cases = { '[YYYY] YYYY': 'YYYY 1989', 'D [of] MMMM': '23 of October', '[Q]Q YYYY': 'Q4 1989', '[[x]': '[x', 'YYYY/ww': '1989/ww', '[]D': '23' };
+  for (const [p, w] of Object.entries(cases)) expect(formatDate(at, p) === w, `${p}: ${formatDate(at, p)}, not ${w}`);
+});
+check('patterns from the brief', () => {
+  const at0 = Date.UTC(1989, 9, 23, 14, 5);
+  const cases = { 'DD.MM.YYYY': '23.10.1989', 'DD/MM/YY': '23/10/89', 'MMM D YYYY': 'Oct 23 1989', 'D MMM, HH:mm': '23 Oct, 14:05', 'dddd D MMMM YYYY': 'Monday 23 October 1989' };
+  for (const [p, w] of Object.entries(cases)) expect(formatDate(at0, p) === w, `${p}: ${formatDate(at0, p)}`);
+});
+check('every named format', () => {
+  const want = {
+    ukShort: ['23/10/1989', '05/03/2024'], usShort: ['10/23/1989', '03/05/2024'], iso: ['1989-10-23', '2024-03-05'], dots: ['23.10.1989', '05.03.2024'],
+    dashes: ['23-10-1989', '05-03-2024'], ukShortYear: ['23/10/89', '05/03/24'], usShortYear: ['10/23/89', '3/5/24'], dayMonthYear: ['23 Oct 1989', '5 Mar 2024'],
+    monthDayYear: ['Oct 23, 1989', 'Mar 5, 2024'], ukLong: ['23 October 1989', '5 March 2024'], usLong: ['October 23, 1989', 'March 5, 2024'],
+    ukFull: ['Monday 23 October 1989', 'Tuesday 5 March 2024'], usFull: ['Monday, October 23, 1989', 'Tuesday, March 5, 2024'],
+    weekdayDayMonth: ['Mon 23 Oct', 'Tue 5 Mar'], monthYear: ['Oct 1989', 'Mar 2024'], longMonthYear: ['October 1989', 'March 2024'],
+    monthYearNumbers: ['10/89', '03/24'], dayMonth: ['23 Oct', '5 Mar'], time: ['14:05', '00:07'], time12: ['2:05 PM', '12:07 AM'],
+    timeSeconds: ['14:05:09', '00:07:03'], ukDateTime: ['23/10/1989 14:05', '05/03/2024 00:07'], usDateTime: ['Oct 23, 1989 2:05 PM', 'Mar 5, 2024 12:07 AM'],
+    isoDateTime: ['1989-10-23 14:05', '2024-03-05 00:07'], year: ['1989', '2024'], quarter: ['Q4 1989', 'Q1 2024'],
+  };
+  expect(Object.keys(want).sort().join() === Object.keys(dateFormats).sort().join(), `untested: ${Object.keys(dateFormats).filter((k) => !(k in want))}`);
+  for (const [name, [a, b]] of Object.entries(want)) {
+    expect(formatDate(at, name) === a, `${name}: ${formatDate(at, name)}, not ${a}`);
+    expect(formatDate(early, name) === b, `${name} (early): ${formatDate(early, name)}, not ${b}`);
+  }
+});
+check('the locale styles follow the locale; the default is still "2 Dec"', () => {
+  const gb = { short: '23/10/1989', medium: '23 Oct 1989', long: '23 October 1989', full: 'Monday, 23 October 1989' };
+  const us = { short: '10/23/89', medium: 'Oct 23, 1989', long: 'October 23, 1989', full: 'Monday, October 23, 1989' };
+  for (const k of Object.keys(gb)) {
+    expect(formatDate(at, k, 'en-GB') === gb[k], `${k} en-GB: ${formatDate(at, k, 'en-GB')}`);
+    expect(formatDate(at, k, 'en-US') === us[k], `${k} en-US: ${formatDate(at, k, 'en-US')}`);
+  }
+  expect(formatDate(at) === '23 Oct' && out(cells.date(), Date.UTC(2026, 11, 2)) === '2 Dec', 'default');
+  expect(formatDate(at, 'MMMM', 'de-DE') === 'Oktober', `German month: ${formatDate(at, 'MMMM', 'de-DE')}`);
+});
+check('relative dates count days from today', () => {
+  const today = Date.UTC(1989, 9, 23, 9);
+  const cases = [[0, 'today'], [-1, 'yesterday'], [1, 'tomorrow'], [-3, '3 days ago'], [14, 'in 2 weeks'], [400, 'next year']];
+  for (const [d, w] of cases) expect(formatDate(at + d * 864e5, 'relative', 'en-GB', today) === w, `${d}: ${formatDate(at + d * 864e5, 'relative', 'en-GB', today)}`);
+});
+check('cells.date takes a pattern, a name or Intl options; a column can set dateFormat and unit (seconds)', () => {
+  const t = Date.UTC(1989, 9, 23);
+  expect(out(cells.date('DD.MM.YYYY'), t) === '23.10.1989', `pattern: ${out(cells.date('DD.MM.YYYY'), t)}`);
+  expect(out(cells.date('ukLong'), t) === '23 October 1989', 'name');
+  expect(out(cells.date({ year: 'numeric' }), t) === '1989', 'options');
+  const col = { ...ctx, column: { key: 'x', label: 'X', dateFormat: 'dots', unit: 'seconds' } };
+  expect(String(cells.date()(625104000, {}, col)) === '23.10.1989', `seconds: ${cells.date()(625104000, {}, col)}`);
+  expect(dateOf(625104000, 'seconds') === t && dateOf(new Date(t), 'seconds') === t, 'dateOf in seconds');
+  expect(Number.isNaN(dateOf(8.64e15, 'seconds')), 'seconds out of range');
 });
 check('currency takes fraction digits without throwing', () => {
   expect(out(cells.currency('GBP'), 1234.5) === '£1,235', `default: ${out(cells.currency('GBP'), 1234.5)}`);

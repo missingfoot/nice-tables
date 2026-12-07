@@ -4,7 +4,7 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
-import { dateOf, isoText, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
+import { dateOf, formatDate, isoText, type DateFormat, type DateUnit, ratioOf, textOfValue, typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
@@ -21,6 +21,11 @@ export type Column = {
   type?: CellType;
   /** A value shown as a dash, like "Unassigned" or an unrated 0 */
   empty?: Value;
+  /** How a date column's dates read: a name from dateFormats ('ukShort'), a style that follows the locale ('short',
+   *  'medium', 'long', 'full'), 'relative', or a pattern like 'DD.MM.YYYY'. Default "2 Dec" */
+  dateFormat?: DateFormat;
+  /** What a number in a date column counts: milliseconds (the default) or seconds since 1970 */
+  unit?: DateUnit;
   /** How to show the value as text, like "12 h" (for text cells) */
   format?: (v: Value, row: Row) => string;
   /** Draws the cell: trusted HTML (escape the data, with html`` or escape()) or a DOM node. Overrides `type` */
@@ -114,7 +119,7 @@ export type TableConfig = {
   columns: Column[];
   filters: Filter[];
   /** The date column, if there is one, filtered with presets or a custom range up to `today` (any time on the current day) */
-  date?: { key: string; label: string; today: number; earliest: number };
+  date?: { key: string; label: string; today: number; earliest: number; unit?: DateUnit };
   /** Badge and dot colours by value: blue, green, yellow, orange, red, purple or grey */
   tone: Record<string, string>;
   /** Sort orders for columns that aren't alphabetical, like urgency */
@@ -300,6 +305,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // One formatter, made once: building a new one for every cell is slow
   const dayMonth = new Intl.DateTimeFormat(config.locale ?? 'en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const fmt = (t: number) => dayMonth.format(t);
+  // A date column's unit and how its dates read (its dateFormat; "2 Dec" without one). config.date.unit is the date
+  // column's unit if the column doesn't say
+  const unitOf = (key: string): DateUnit | undefined => colOf(key)?.unit ?? (key === dateKey ? config.date?.unit : undefined);
+  const dateAt = (v: unknown, key: string) => dateOf(v, unitOf(key));
+  const shownDate = (t: number, key: string) => {
+    const f = colOf(key)?.dateFormat;
+    return f === undefined ? fmt(t) : formatDate(t, f, locale, config.date?.today);
+  };
   const clearX = `<button type="button" class="dt-search-x" data-dt-search-x aria-label="${esc(L.clearSearch)}">${icon.x}</button>`;
   // Ids as strings, for data attributes and lookups: 7 and "7" are the same row
   const keyOf = (r: Row) => String(r.id);
@@ -537,7 +550,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const ctxFor = (column: Column, where: 'row' | 'card') => {
     const id = `${where}:${column.key}`;
     let c = contexts.get(id);
-    if (!c) contexts.set(id, (c = { column, where, locale, labels: L, tone: toneOf, onCleanup: (fn) => { cleanups.push(fn); } }));
+    // The date column takes config.date.unit, unless it has its own
+    const col = () => (column.key === dateKey && column.unit === undefined && config.date?.unit ? { ...column, unit: config.date.unit } : column);
+    if (!c) contexts.set(id, (c = { column: col(), where, locale, labels: L, tone: toneOf, onCleanup: (fn) => { cleanups.push(fn); }, today: config.date?.today }));
     return c;
   };
   const renderers = new Map<Column, CellRenderer>();
@@ -570,7 +585,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const hook = <T,>(name: string, fn: () => T, fallback: T, instead = 'nothing') => guard(`the card's ${name} hook`, fn, fallback, instead);
     if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${hook('render', () => put(config.card.render!(r, cx)), dashHtml, 'a dash')}</div>${rowButton(r)}</li>`;
     const b = hook('badges', () => config.card.badges?.(r, cx) ?? [], [] as (string | Node)[]);
-    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateOf(r[dateKey])) ? esc(fmt(dateOf(r[dateKey]))) : '';
+    const corner = config.card.corner ? hook('corner', () => text(config.card.corner!(r, cx)), '') : dateKey && Number.isFinite(dateAt(r[dateKey], dateKey)) ? esc(shownDate(dateAt(r[dateKey], dateKey), dateKey)) : '';
     return `
       <li${sel ? ` class="${sel.trim()}"` : ''}>
         ${box(r)}
@@ -593,8 +608,9 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   function dateLabel(d: Dates) {
     if (d.preset !== 'custom') return presets.find((p) => p.id === d.preset)?.label ?? '';
     const a = parse(d.from), b = parse(d.to);
-    if (!isNaN(a) && !isNaN(b)) return `${fmt(a)} – ${fmt(b)}`;
-    return !isNaN(a) ? L.fromDate(fmt(a)) : L.untilDate(fmt(b));
+    const f = (t: number) => shownDate(t, dateKey);
+    if (!isNaN(a) && !isNaN(b)) return `${f(a)} – ${f(b)}`;
+    return !isNaN(a) ? L.fromDate(f(a)) : L.untilDate(f(b));
   }
   // Filters, by column. Columns with a list of values (Filter) can be "is" or "is not" any of them; any column can be
   // "contains" or "doesn't contain" some text
@@ -623,7 +639,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   // 'contains' looks in the same text as the search: on a date column, the date as YYYY-MM-DD and as day and month
   const textOf = (r: Row, key: string) => {
     const col = colOf(key);
-    if (isDateCol(key) && !col?.filterValue) return `${dateWords(r[key])} ${col?.format ? col.format(r[key], r) : ''}`.toLowerCase();
+    if (isDateCol(key) && !col?.filterValue) return `${dateWords(r[key], key)} ${col?.format ? col.format(r[key], r) : ''}`.toLowerCase();
     return `${filterOf(r, key).join(' ')} ${col?.format && !col.filterValue ? col.format(r[key], r) : ''}`.toLowerCase();
   };
   const matches = (r: Row, key: string, c: Cond) =>
@@ -634,8 +650,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const searchCols = config.search.map((k) => ({ k, col: columns.find((c) => c.key === k) }));
   // A date column's search text is the date as YYYY-MM-DD and as day and month ("1 Mar"), so either finds it (not
   // a timestamp's digits); a value that isn't a date is its text
-  const dateWords = (v: Value) => { const t = dateOf(v); return Number.isFinite(t) ? `${isoText(t)} ${fmt(t)}` : valueText(v); };
-  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : col?.type === 'date' || k === dateKey ? dateWords(r[k]) : valueText(r[k]))).join(' ').toLowerCase();
+  const dateWords = (v: Value, key: string) => {
+    const t = dateAt(v, key);
+    if (!Number.isFinite(t)) return valueText(v);
+    // A relative date ("yesterday") is found by its day and month too
+    return `${isoText(t)} ${shownDate(t, key)}${colOf(key)?.dateFormat === 'relative' ? ` ${fmt(t)}` : ''}`;
+  };
+  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : col?.type === 'date' || k === dateKey ? dateWords(r[k], k) : valueText(r[k]))).join(' ').toLowerCase();
   // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
   const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : Object.prototype.toString.call(v) === '[object Date]' ? dateOf(v) : (v as string | number | null | undefined) ?? '');
   // Nothing to sort by (no value, '', [] or not a number) is null: those rows go last, whichever way the sort runs
@@ -643,7 +664,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
   const sortKey = (v: string | number) => (missing(v) ? null : v);
   // Dates: see dateOf (in cells.ts) for what counts as one
   const isDateCol = (key: string) => key === dateKey || colOf(key)?.type === 'date';
-  const dateSort = (v: unknown) => { const d = dateOf(v); return Number.isFinite(d) ? d : null; };
+  const dateSort = (v: unknown, key: string) => { const d = dateAt(v, key); return Number.isFinite(d) ? d : null; };
 
   // For speed on big tables, a few things are worked out once and kept until the rows change: each row's search text,
   // the rows in sorted order (sorted once per sort, each row's sort keys looked up once), and the last result, so
@@ -668,13 +689,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
       const col = colOf(key);
-      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : isDateCol(key) ? dateSort(r[key]) : sortKey(sortable(r[key]))) };
+      return { dir, val: (r: Row) => (col?.sortValue ? sortKey(col.sortValue(r)) : missing(r[key]) ? null : rank ? rank[String(r[key])] ?? 99 : isDateCol(key) ? dateSort(r[key], key) : sortKey(sortable(r[key]))) };
     });
     const list = allEntries();
     const keys = levels.map((l) => list.map((e) => l.val(e.row)));
     const dirs = levels.map((l) => l.dir);
     // No date is null, not 0: those rows go last
-    const dates = dateKey ? list.map((e) => dateSort(e.row[dateKey])) : null;
+    const dates = dateKey ? list.map((e) => dateSort(e.row[dateKey], dateKey)) : null;
     const order = list.map((_, i) => i).sort((i, j) => {
       for (let l = 0; l < keys.length; l++) {
         const x = keys[l][i], y = keys[l][j];
@@ -713,7 +734,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
         const r = e.row;
         // With dates chosen, a row without a date (or with one that isn't a number) is outside them
         // The bounds are the first and last days' starts, both days in: any time on the last day counts
-        if (dr && dateKey) { const d = dateOf(r[dateKey]); if (!(d >= dr[0] && d < dr[1] + day)) return false; }
+        if (dr && dateKey) { const d = dateAt(r[dateKey], dateKey); if (!(d >= dr[0] && d < dr[1] + day)) return false; }
         return conds.every(([k, c]) => matches(r, k, c));
       });
     }
@@ -1331,7 +1352,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): TableInstance
     const value = (c: Column, r: Row): string | number => {
       const v = r[c.key];
       if (c.exportValue) return c.exportValue(r);
-      if (c.type === 'date' && Number.isFinite(dateOf(v))) return iso(dateOf(v));
+      // Dates as ISO, whatever their dateFormat: spreadsheets read that as a date in every locale
+      if (c.type === 'date' && Number.isFinite(dateAt(v, c.key))) return isoText(dateAt(v, c.key));
       return typeof v === 'number' ? v : textOfValue(v, '; ');
     };
     return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');

@@ -19,6 +19,8 @@ export type CellContext = {
   tone: (value: string) => string;
   /** Runs when this cell is redrawn or the table is removed, to tidy up anything the renderer started */
   onCleanup: (fn: () => void) => void;
+  /** The table's today (config.date.today), for relative dates; Date.now() if it has none */
+  today?: number;
 };
 
 /** Trusted HTML (escape the data in it), a DOM node, or nothing */
@@ -93,10 +95,11 @@ export const safeHref = (href: string): string => {
  *  milliseconds, or a Date with a valid time (from any window or frame). Nothing else is a date: not strings of any
  *  kind, not dayjs, moment or Luxon objects. Convert those when the rows are made (Date.parse, .valueOf()) */
 const isDate = (v: unknown): v is Date => Object.prototype.toString.call(v) === '[object Date]';
-export const dateOf = (v: unknown): number => {
+export type DateUnit = 'ms' | 'seconds';
+export const dateOf = (v: unknown, unit: DateUnit = 'ms'): number => {
   let t = NaN;
   try {
-    if (typeof v === 'number') t = v;
+    if (typeof v === 'number') t = unit === 'seconds' ? v * 1000 : v;
     else if (isDate(v)) t = Date.prototype.getTime.call(v);
   } catch { t = NaN; }
   return Number.isFinite(t) && Math.abs(t) <= 8.64e15 ? t : NaN;
@@ -106,6 +109,102 @@ export const isoText = (t: number): string => {
   const s = new Date(t).toISOString();
   // Up to the T, not 10 characters: years past 9999 (or before 0) are written longer, as +012025-03-01
   return s.endsWith('T00:00:00.000Z') ? s.slice(0, s.indexOf('T')) : s;
+};
+
+/** Named date formats, to use as a column's `dateFormat` or with cells.date(), by name or by their pattern */
+export const dateFormats = {
+  ukShort: 'DD/MM/YYYY',
+  usShort: 'MM/DD/YYYY',
+  iso: 'YYYY-MM-DD',
+  dots: 'DD.MM.YYYY',
+  dashes: 'DD-MM-YYYY',
+  ukShortYear: 'DD/MM/YY',
+  usShortYear: 'M/D/YY',
+  dayMonthYear: 'D MMM YYYY',
+  monthDayYear: 'MMM D, YYYY',
+  ukLong: 'D MMMM YYYY',
+  usLong: 'MMMM D, YYYY',
+  ukFull: 'dddd D MMMM YYYY',
+  usFull: 'dddd, MMMM D, YYYY',
+  weekdayDayMonth: 'ddd D MMM',
+  monthYear: 'MMM YYYY',
+  longMonthYear: 'MMMM YYYY',
+  monthYearNumbers: 'MM/YY',
+  dayMonth: 'D MMM',
+  time: 'HH:mm',
+  time12: 'h:mm A',
+  timeSeconds: 'HH:mm:ss',
+  ukDateTime: 'DD/MM/YYYY HH:mm',
+  usDateTime: 'MMM D, YYYY h:mm A',
+  isoDateTime: 'YYYY-MM-DD HH:mm',
+  year: 'YYYY',
+  quarter: '[Q]Q YYYY',
+} as const;
+/** How a date reads: a name from dateFormats, a style that follows the locale ('short', 'medium', 'long' or 'full', as
+ *  Intl's dateStyle), 'relative' ("yesterday", "in 2 weeks"), or a pattern like 'DD.MM.YYYY' */
+export type DateFormat = keyof typeof dateFormats | 'short' | 'medium' | 'long' | 'full' | 'relative' | (string & {});
+
+const pad = (n: number, w = 2) => String(n).padStart(w, '0');
+const named = (d: Date, locale: string, options: Intl.DateTimeFormatOptions) => formatter<Intl.DateTimeFormat>('d', locale, { ...options, timeZone: 'UTC' }).format(d);
+// Each token, in UTC; month and day names in the table's locale
+const tokens: Record<string, (d: Date, locale: string) => string> = {
+  YYYY: (d) => { const y = d.getUTCFullYear(); return y < 0 ? `-${pad(-y, 4)}` : pad(y, 4); },
+  YY: (d) => pad(((d.getUTCFullYear() % 100) + 100) % 100),
+  Q: (d) => String(Math.floor(d.getUTCMonth() / 3) + 1),
+  MMMM: (d, l) => named(d, l, { month: 'long' }),
+  MMM: (d, l) => named(d, l, { month: 'short' }),
+  MM: (d) => pad(d.getUTCMonth() + 1),
+  M: (d) => String(d.getUTCMonth() + 1),
+  DD: (d) => pad(d.getUTCDate()),
+  D: (d) => String(d.getUTCDate()),
+  dddd: (d, l) => named(d, l, { weekday: 'long' }),
+  ddd: (d, l) => named(d, l, { weekday: 'short' }),
+  HH: (d) => pad(d.getUTCHours()),
+  H: (d) => String(d.getUTCHours()),
+  hh: (d) => pad(d.getUTCHours() % 12 || 12),
+  h: (d) => String(d.getUTCHours() % 12 || 12),
+  mm: (d) => pad(d.getUTCMinutes()),
+  ss: (d) => pad(d.getUTCSeconds()),
+  A: (d) => (d.getUTCHours() < 12 ? 'AM' : 'PM'),
+};
+// The longest token first, so MMMM isn't read as MM twice; [anything] is literal
+const tokenRe = /\[([^\]]*)\]|YYYY|YY|Q|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|ss|A/g;
+const patterns = new Map<string, (string | ((d: Date, locale: string) => string))[]>();
+const compile = (pattern: string) => {
+  let parts = patterns.get(pattern);
+  if (parts) return parts;
+  parts = [];
+  let at = 0;
+  for (const m of pattern.matchAll(tokenRe)) {
+    if (m.index! > at) parts.push(pattern.slice(at, m.index));
+    parts.push(m[1] !== undefined ? m[1] : tokens[m[0]]);
+    at = m.index! + m[0].length;
+  }
+  if (at < pattern.length) parts.push(pattern.slice(at));
+  patterns.set(pattern, parts);
+  return parts;
+};
+const relatives = new Map<string, Intl.RelativeTimeFormat>();
+const relative = (t: number, today: number, locale: string) => {
+  let f = relatives.get(locale);
+  if (!f) relatives.set(locale, (f = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })));
+  const days = Math.floor(t / 864e5) - Math.floor(today / 864e5);
+  const n = Math.abs(days);
+  if (n < 7) return f.format(days, 'day');
+  if (n < 30) return f.format(Math.round(days / 7), 'week');
+  if (n < 365) return f.format(Math.round(days / 30), 'month');
+  return f.format(Math.round(days / 365), 'year');
+};
+/** A timestamp as text: in a DateFormat (see dateFormats), with Intl options, or like "2 Dec" with neither. Always UTC */
+export const formatDate = (t: number, format?: DateFormat | Intl.DateTimeFormatOptions, locale = 'en-GB', today?: number): string => {
+  if (format === undefined || typeof format === 'object') return named(new Date(t), locale, format ?? { day: 'numeric', month: 'short' });
+  if (format === 'short' || format === 'medium' || format === 'long' || format === 'full') return named(new Date(t), locale, { dateStyle: format as 'short' });
+  if (format === 'relative') return relative(t, today ?? Date.now(), locale);
+  const pattern: string = Object.prototype.hasOwnProperty.call(dateFormats, format) ? dateFormats[format as keyof typeof dateFormats] : format;
+  const d = new Date(t);
+  let out = '';
+  for (const p of compile(pattern)) out += typeof p === 'string' ? p : p(d, locale);
+  return out;
 };
 /** A value as text, for search, filters, cells and export: a Date as its ISO date rather than its long String(), an
  *  invalid one as nothing; lists joined with `join`; nothing as '' */
@@ -130,12 +229,13 @@ export const cells = {
     return trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(v === null || v === undefined ? String(v) : shown))}">${escape(shown)}</span>`);
   },
 
-  /** A date (see dateOf: a timestamp or a Date), like "27 Nov" (or `options` for
-   *  Intl.DateTimeFormat; always UTC). Text that isn't a date is shown as it is */
-  date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) => {
+  /** A date (see dateOf: a timestamp, in the column's `unit`, or a Date), like "27 Nov" by default, or in a
+   *  DateFormat (a name from dateFormats, a style or a pattern) or with Intl.DateTimeFormat options; without either,
+   *  in the column's `dateFormat`. Always UTC. Text that isn't a date is shown as it is */
+  date: (format?: DateFormat | Intl.DateTimeFormatOptions): CellRenderer => (v, _r, ctx) => {
     if (blank(v)) return dash();
-    const d = dateOf(v);
-    if (Number.isFinite(d)) return trust(escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(d)));
+    const d = dateOf(v, ctx.column.unit);
+    if (Number.isFinite(d)) return trust(escape(formatDate(d, format ?? ctx.column.dateFormat, ctx.locale, ctx.today)));
     // A number that isn't a timestamp, or an invalid Date: nothing. Anything else ('TBC', an ISO string) as text
     if (typeof v === 'number' || Object.prototype.toString.call(v) === '[object Date]') return dash();
     return trust(escape(textOfValue(v)));

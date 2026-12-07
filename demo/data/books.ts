@@ -29,7 +29,8 @@ export default function books(): TableConfig {
       cover: i % 7 === 3 ? '' : i === 5 ? 'data:image/png;base64,AAAA' : cover(title.split(' ')[0], Math.floor(r.next() * 360)),
       pages: 120 + Math.floor(r.next() * 400),
       rating: 1 + Math.floor(r.next() * 5),
-      published: today - Math.floor(r.next() * 900) * day,
+      // In seconds, as some APIs give them: the date config says so with unit
+      published: (today - Math.floor(r.next() * 900) * day) / 1000,
     };
   });
 
@@ -53,13 +54,13 @@ export default function books(): TableConfig {
       { key: 'genre', label: 'Genre', type: 'badge' },
       { key: 'rating', label: 'Rating', type: 'rating' },
       { key: 'pages', label: 'Pages', type: 'number' },
-      { key: 'published', label: 'Published', type: 'date' },
+      { key: 'published', label: 'Published', type: 'date', dateFormat: 'DD.MM.YYYY' },
     ],
     filters: [
       { key: 'genre', label: 'Genre', options: genres, dots: true },
       { key: 'author', label: 'Author', options: authors.map(([a]) => a) },
     ],
-    date: { key: 'published', label: 'Published', today, earliest: today - 900 * day },
+    date: { key: 'published', label: 'Published', unit: 'seconds', today, earliest: today - 900 * day },
     tone: { Novel: 'blue', Stories: 'green', Poetry: 'purple', Essays: 'orange' },
     search: ['title', 'author', 'genre'],
     sort: { key: 'published', dir: -1 },
