@@ -17,6 +17,51 @@ const tabs: TableTab[] = [
 mountTable(document.getElementById('single')!, referrals());
 mountTableTabs(document.getElementById('tabs')!, { label: 'Data in the table below', tabs });
 
+// Control from the app: the instance's methods, its events, and saved views kept in localStorage
+const viewsKey = 'nice-tables-demo-views';
+const kept = (() => { try { return JSON.parse(localStorage.getItem(viewsKey) ?? 'null'); } catch { return null; } })();
+const readout = document.getElementById('control-readout')!;
+const said = { state: '', selection: '', clicked: '' };
+const show = () => { readout.textContent = [said.state, said.selection, said.clicked].filter(Boolean).join('\n'); };
+const base = referrals();
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const control = mountTable(document.getElementById('control')!, {
+  ...base,
+  initialViews: kept ?? undefined,
+  actions: [
+    ...base.actions.filter((a) => a.id !== 'booked'),
+    {
+      id: 'booked', label: 'Mark booked', icon: 'done',
+      // As if saving to a server first: the table waits, then redraws
+      apply: async (picked) => { await wait(400); picked.forEach((x) => (x.status = 'Booked')); },
+      done: () => 'marked as booked',
+      disabled: (x) => x.status === 'Booked',
+    },
+    { id: 'letter', label: 'Send letter', icon: 'export', apply: async () => { await wait(200); throw new Error('The demo letter service is always down'); }, done: () => 'sent a letter' },
+  ],
+  onStateChange: (s) => {
+    const filters = Object.entries(s.filters).filter(([, c]) => c.values.length || c.text).map(([k, c]) => `${k} ${c.op} ${c.values.join('/') || c.text}`);
+    said.state = `state: view "${s.view}", page ${s.page + 1}, search "${s.search}", sort ${s.sort.map((x) => `${x.key} ${x.dir === 1 ? 'up' : 'down'}`).join(', ')}${filters.length ? `, ${filters.join(', ')}` : ''}`;
+    show();
+  },
+  onSelectionChange: (ids) => { said.selection = `selected: ${ids.length ? ids.join(', ') : 'none'}`; show(); },
+  onViewsChange: (views) => { try { localStorage.setItem(viewsKey, JSON.stringify(views)); } catch { /* private browsing: not kept */ } },
+  onRowClick: (row) => { said.clicked = `clicked: ${row.name}`; show(); },
+});
+document.querySelectorAll<HTMLButtonElement>('[data-control]').forEach((b) => b.addEventListener('click', () => {
+  const what = b.dataset.control;
+  if (what === 'urgent') control.setState({ filters: { urgency: ['Critical', 'High'] }, sort: { key: 'received', dir: 1 } });
+  if (what === 'select') control.setSelection(control.getRows().slice(0, 3).map((r) => r.id));
+  if (what === 'clear') control.clearSelection();
+  if (what === 'add') {
+    const rows = control.getRows();
+    const id = Math.max(...rows.map((r) => Number(r.id))) + 1;
+    control.setRows([{ ...rows[0], id, name: `New Patient ${id}`, received: rows[0].received, status: 'Unassigned', assigned: 'Unassigned' }, ...rows]);
+  }
+  if (what === 'reset') control.setState({ view: 'All', search: '', filters: {}, sort: base.sort });
+  if (what === 'forget') { try { localStorage.removeItem(viewsKey); } catch { /* nothing kept */ } control.setViews(base.views.map((v) => ({ name: v.name, state: { filters: v.filters } }))); }
+}));
+
 // Custom cells
 mountTable(document.getElementById('cells')!, projects());
 

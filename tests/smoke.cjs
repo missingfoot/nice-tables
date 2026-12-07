@@ -137,6 +137,90 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     await page.waitForFunction(() => document.querySelector('#tabs [data-dt-range]')?.textContent === '1–25 of 64');
   });
 
+  console.log('Control from the app');
+  const ctl = page.locator('#control .dt');
+  const readout = page.locator('#control-readout');
+  const button = (name) => page.locator(`[data-control="${name}"]`);
+  await check('setState from the page filters and sorts; onStateChange reports it', async () => {
+    await button('urgent').click();
+    expect(await ctl.locator('[data-dt-chips] .dt-chip').count() === 1, 'no chip for the filter');
+    const urgency = await ctl.locator('[data-dt-body] tr').evaluateAll((trs) => trs.map((tr) => tr.children[1].textContent.trim()));
+    expect(urgency.every((u) => u === 'Critical' || u === 'High'), `urgencies ${urgency.join(', ')}`);
+    expect(await ctl.locator('th[aria-sort="ascending"]').textContent() === 'Received', 'not sorted by received, oldest first');
+    const text = await readout.textContent();
+    expect(text.includes('urgency is Critical/High') && text.includes('received up'), `readout: ${text}`);
+  });
+  await check('typing in the search reports the state (after the pause)', async () => {
+    await ctl.locator('[data-dt-search]').fill('ross');
+    await page.waitForFunction(() => document.getElementById('control-readout').textContent.includes('search "ross"'));
+    await button('reset').click();
+    await page.waitForFunction(() => document.getElementById('control-readout').textContent.includes('search ""'));
+    expect(await ctl.locator('[data-dt-search]').inputValue() === '', 'search box not cleared by setState');
+    expect(await range(ctl).textContent() === '1–25 of 64', 'reset did not bring all rows back');
+  });
+  await check('setSelection and clearSelection; onSelectionChange reports it', async () => {
+    await button('select').click();
+    expect(await ctl.locator('.dt-bulk-count').textContent() === '3 selected', 'not three selected');
+    expect((await readout.textContent()).includes('selected: 1, 2, 3'), `readout: ${await readout.textContent()}`);
+    await button('clear').click();
+    expect(!(await ctl.locator('.dt-bulk').isVisible()), 'bulk bar still showing');
+    expect((await readout.textContent()).includes('selected: none'), 'clear not reported');
+  });
+  await check('setRows adds a row and keeps the state', async () => {
+    await ctl.locator('[data-dt-sort="name"]').click();
+    await ctl.locator('[data-dt-body] [data-dt-select]').first().check();
+    await button('add').click();
+    expect(await range(ctl).textContent() === '1–25 of 65', `range ${await range(ctl).textContent()}`);
+    expect(await ctl.locator('th[aria-sort="ascending"]').textContent() === 'Patient', 'sort lost');
+    expect(await ctl.locator('.dt-bulk-count').textContent() === '1 selected', 'selection lost');
+    await button('clear').click();
+  });
+  await check('onRowClick fires on a row, not on its checkbox', async () => {
+    const tr = ctl.locator('[data-dt-body] tr').first();
+    const name = await tr.locator('.dt-name > span:last-child').textContent();
+    await tr.locator('td').nth(2).click();
+    expect((await readout.textContent()).includes(`clicked: ${name}`), `readout: ${await readout.textContent()}`);
+    const other = ctl.locator('[data-dt-body] tr').filter({ hasNotText: name }).first();
+    const otherName = await other.locator('.dt-name > span:last-child').textContent();
+    await other.locator('[data-dt-select]').check();
+    await other.locator('[data-dt-row]').click();
+    await page.keyboard.press('Escape');
+    expect((await readout.textContent()).includes(`clicked: ${name}`) && !(await readout.textContent()).includes(`clicked: ${otherName}`), 'checkbox or ⋯ counted as a row click');
+    await button('clear').click();
+  });
+  await check('an async action waits, then redraws; a failing one says so', async () => {
+    const tr = ctl.locator('[data-dt-body] tr').filter({ hasNotText: 'Booked' }).first();
+    const name = await tr.locator('.dt-name > span:last-child').textContent();
+    await tr.locator('[data-dt-row]').click();
+    await ctl.locator('[data-dt-menu] [data-dt-do="booked"]').click();
+    expect(await ctl.getAttribute('aria-busy') === 'true', 'not busy while waiting');
+    await page.waitForFunction(() => !document.querySelector('#control .dt').hasAttribute('aria-busy'));
+    expect((await ctl.locator('.dt-toast').textContent()) === `${name} marked as booked`, `toast ${await ctl.locator('.dt-toast').textContent()}`);
+    const row = ctl.locator('[data-dt-body] tr', { hasText: name }).first();
+    expect((await row.textContent()).includes('Booked'), 'status not changed');
+    await row.locator('[data-dt-row]').click();
+    await ctl.locator('[data-dt-menu] [data-dt-do="letter"]').click();
+    await page.waitForFunction(() => document.querySelector('#control .dt-toast').textContent === "Couldn't finish Send letter");
+  });
+  await check('saved views go to onViewsChange and come back as initialViews', async () => {
+    await page.evaluate(() => localStorage.removeItem('nice-tables-demo-views'));
+    await ctl.locator('[data-dt-sort="doctor"]').click();
+    await ctl.locator('[data-dt-add-view]').click();
+    await ctl.locator('[data-dt-view-name]').fill('By doctor');
+    await ctl.locator('[data-dt-view-name]').press('Enter');
+    const kept = JSON.parse(await page.evaluate(() => localStorage.getItem('nice-tables-demo-views')));
+    expect(kept.map((v) => v.name).join() === 'Urgent,By doctor', `kept ${kept && kept.map((v) => v.name)}`);
+    expect(kept[1].state.sort[0].key === 'doctor', 'view state not kept');
+    await page.reload();
+    await page.locator('#control [data-dt-body] tr').first().waitFor();
+    const views = await page.locator('#control [data-dt-view]').allTextContents();
+    expect(views.join() === 'All,Urgent,By doctor', `views after reload: ${views.join()}`);
+    await page.locator('#control [data-dt-view="2"]').click();
+    expect(await page.locator('#control th[aria-sort="ascending"]').textContent() === 'Doctor', 'kept view does not sort');
+    await button('forget').click();
+    expect((await page.locator('#control [data-dt-view]').allTextContents()).join() === 'All,Urgent', 'setViews did not replace');
+  });
+
   console.log('Custom cells');
   const cellsT = page.locator('#cells .dt');
   const colIndex = (t, label) => t.locator('thead th').evaluateAll((ths, l) => ths.findIndex((th) => th.textContent.trim().startsWith(l)), label);
@@ -283,6 +367,15 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     }
     await page.waitForFunction(() => document.querySelectorAll('[data-react-single] [data-dt-body] tr').length === 25, null, { timeout: 5000 });
   });
+  await check('<DataTable> ref controls the table; callback props fire', async () => {
+    const t = page.locator('[data-react-single] .dt');
+    await page.locator('[data-react-sort]').click();
+    expect(await t.locator('th[aria-sort="ascending"]').textContent() === 'Task', 'ref setState did not sort');
+    await t.locator('[data-dt-body] [data-dt-select]').nth(0).check();
+    await t.locator('[data-dt-body] [data-dt-select]').nth(1).check();
+    await page.waitForFunction(() => document.querySelector('[data-react-picked]').textContent === '2 selected');
+    await t.locator('[data-dt-deselect]').click();
+  });
   await check('<DataTable> draws React elements in cells, and cleans them up', async () => {
     const t = page.locator('[data-react-cells] .dt');
     await page.waitForFunction(() => document.querySelectorAll('[data-react-cells] [data-react-score]').length === 24);
@@ -322,7 +415,9 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
   });
 
   await check('no console errors', async () => {
-    expect(errors.length === 0, errors.join(' | '));
+    // The demo's Send letter fails on purpose, and the table logs why
+    const unexpected = errors.filter((e) => !e.includes('The demo letter service is always down'));
+    expect(unexpected.length === 0, unexpected.join(' | '));
   });
 
   await browser.close();

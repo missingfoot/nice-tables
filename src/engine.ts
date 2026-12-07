@@ -52,8 +52,9 @@ export type Action = {
   options?: string[];
   /** Takes the rows away, like Archive (shown last, under a line) */
   removes?: boolean;
-  /** Changes the rows (not needed for removes) */
-  apply?: (rows: Row[], option?: string) => void;
+  /** Changes the rows (change them in place). Can return a promise: the table waits, then redraws; if it fails, the
+   *  table says so and changes nothing. For removes it's optional, and the rows go once it's done */
+  apply?: (rows: Row[], option?: string) => void | Promise<void>;
   /** The past tense for the confirmation, like "assigned to Team Beta" */
   done: (option?: string) => string;
   /** Greyed out in a row's menu when it would do nothing */
@@ -136,16 +137,30 @@ export type TableConfig = {
   locale?: string;
   /** Any of the table's words, to reword or translate them (see Labels); the rest stay in English */
   labels?: Partial<Labels>;
+  /** Saved views to start with, in place of `views` (what onViewsChange gave you last time, say) */
+  initialViews?: SavedView[];
+  /** After any change to the search, filters, sort, columns, layout, page or view */
+  onStateChange?: (state: TableState) => void;
+  /** After rows are selected or unselected */
+  onSelectionChange?: (ids: Id[], rows: Row[]) => void;
+  /** After a view is added, saved, renamed or deleted: keep them somewhere and pass them back as initialViews */
+  onViewsChange?: (views: SavedView[]) => void;
+  /** A click on a row (or card), anywhere but its checkbox, buttons, links and fields */
+  onRowClick?: (row: Row, event: MouseEvent) => void;
 };
 
-type Dates = { preset: string; from: string; to: string };
+/** The date filter: a preset ('today', '7d', '30d', 'month', 'lastmonth'), or 'custom' with from and to as YYYY-MM-DD */
+export type DateFilter = { preset: string; from: string; to: string };
 /** A filter on one column: is or is not any of some values, or contains or doesn't contain some text */
 type Op = 'is' | 'not' | 'has' | 'lacks';
-type Cond = { op: Op; values: string[]; text: string };
-type State = {
-  q: string;
-  filters: Record<string, Cond>;
-  dates: Dates;
+export type FilterCondition = { op: Op; values: string[]; text: string };
+type Cond = FilterCondition;
+type Dates = DateFilter;
+/** What a saved view holds: everything about the table but the page */
+export type ViewState = {
+  search: string;
+  filters: Record<string, FilterCondition>;
+  dates: DateFilter;
   sort: Sort[];   // sorted by the first, then the next for ties, and so on
   hidden: string[];
   density: 'comfortable' | 'compact';
@@ -153,6 +168,44 @@ type State = {
   layout: 'auto' | 'rows' | 'cards';
   order: string[];   // the columns' order, changed with Move left and Move right
   widths: Record<string, number>;   // columns dragged to a width
+};
+type State = ViewState;
+/** The table as it stands: a view's state, the page (from 0) and page size, and the name of the view it's on */
+export type TableState = ViewState & { page: number; pageSize: number; view: string };
+/** What setState takes: any part of the state. A filter can be a list of values, short for { op: 'is', values } */
+export type TableStateInput = Partial<Omit<TableState, 'filters' | 'dates' | 'sort'>> & {
+  filters?: Record<string, Partial<FilterCondition> | string[]>;
+  dates?: Partial<DateFilter>;
+  sort?: Sort | Sort[];
+};
+/** A saved view, as getViews() and onViewsChange give them (with the whole state), and initialViews and setViews take
+ *  them (any part of the state, filled in from the table's defaults) */
+export type SavedView = { name: string; state: Omit<TableStateInput, 'page' | 'pageSize' | 'view'> };
+
+/** A mounted table. Call it (or destroy()) to remove it */
+export type TableInstance = {
+  (): void;
+  /** Removes the table and stops it listening to the page */
+  destroy(): void;
+  /** Replaces the rows, keeping the search, filters, sort, page and the selection of rows that are still there */
+  setRows(rows: Row[]): void;
+  /** The rows the table has */
+  getRows(): Row[];
+  getState(): TableState;
+  /** Changes any part of the state, as if the visitor had (setting `view` switches to that view first) */
+  setState(state: TableStateInput): void;
+  /** The selected rows' ids, in the order they were picked */
+  getSelection(): Id[];
+  getSelectedRows(): Row[];
+  setSelection(ids: Id[]): void;
+  clearSelection(): void;
+  /** The saved views after All */
+  getViews(): SavedView[];
+  setViews(views: SavedView[]): void;
+  /** Draws the table again (after changing rows in place, say) */
+  refresh(): void;
+  /** The table's root element (the one with class "dt") */
+  root: HTMLElement;
 };
 
 const day = 86400000;
@@ -188,7 +241,7 @@ export const icon = {
 };
 
 /** Fills in a table's markup and wires it up. Returns a function that stops it listening to the page, for when it's replaced */
-export function fillTable(root: HTMLElement, config: TableConfig): () => void {
+export function fillTable(root: HTMLElement, config: TableConfig): TableInstance {
   const stop = new AbortController();
   const { signal } = stop;
   const { noun, title, columns, filters: filterDefs, tone, actions: actionDefs } = config;
@@ -219,7 +272,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   ];
 
   const fresh = (): State => ({
-    q: '',
+    search: '',
     filters: {},
     dates: { preset: '', from: '', to: '' },
     sort: [{ ...config.sort }],
@@ -236,9 +289,37 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     if (v.sort) s.sort = copy(Array.isArray(v.sort) ? v.sort : [v.sort]);
     return s;
   };
+  // Any part of a state from the app (setState, or a kept view) on top of another, made whole and checked: unknown
+  // columns are dropped, and every column stays in the order
+  const known = (k: string) => columns.some((c) => c.key === k);
+  const normalise = (p: TableStateInput, base: State): State => {
+    const s = copy(base);
+    if (typeof p.search === 'string') s.search = p.search;
+    if (p.filters) {
+      s.filters = {};
+      for (const [k, c] of Object.entries(p.filters)) {
+        s.filters[k] = Array.isArray(c) ? { op: 'is', values: c.map(String), text: '' } : { op: c.op ?? 'is', values: (c.values ?? []).map(String), text: c.text ?? '' };
+      }
+    }
+    if (p.dates) s.dates = { preset: '', from: '', to: '', ...p.dates };
+    if (p.sort) {
+      const levels = (Array.isArray(p.sort) ? p.sort : [p.sort]).filter((x) => known(x.key)).map((x) => ({ key: x.key, dir: x.dir === -1 ? -1 : 1 }) as Sort);
+      if (levels.length) s.sort = levels;
+    }
+    if (p.hidden) s.hidden = p.hidden.filter((k) => known(k) && k !== title);
+    if (p.order) {
+      const order = [...new Set(p.order.filter(known))];
+      s.order = [...order, ...columns.map((c) => c.key).filter((k) => !order.includes(k))];
+    }
+    if (p.frozen) s.frozen = [...new Set(p.frozen.filter(known))];
+    if (p.widths) s.widths = Object.fromEntries(Object.entries(p.widths).filter(([k, w]) => known(k) && w > 0));
+    if (p.density === 'comfortable' || p.density === 'compact') s.density = p.density;
+    if (p.layout === 'auto' || p.layout === 'rows' || p.layout === 'cards') s.layout = p.layout;
+    return s;
+  };
 
   const $ = <T extends HTMLElement>(s: string) => root.querySelector<T>(s)!;
-  const search = $<HTMLInputElement>('[data-dt-search]');
+  const searchInput = $<HTMLInputElement>('[data-dt-search]');
   const head = $('[data-dt-head]');
   const body = $('[data-dt-body]');
   const list = $('[data-dt-list]');
@@ -307,8 +388,11 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   let page = 0;
   let pageCount = 1;
   let shownIds: string[] = [];
-  const selected = new Set<string>();   // the selected rows' keys
-  const views = [{ name: L.all, state: fresh() }, ...config.views.map((v) => ({ name: v.name, state: preset(v) }))];
+  const selected = new Map<string, Row>();   // the selected rows, by key, in the order they were picked
+  // Saved views: All, then the config's presets, or the views the app kept (initialViews) in their place
+  let views = [{ name: L.all, state: fresh() }, ...(config.initialViews
+    ? config.initialViews.map((v) => ({ name: v.name, state: normalise(v.state, fresh()) }))
+    : config.views.map((v) => ({ name: v.name, state: preset(v) })))];
   let activeView = 0;
   let naming: false | 'new' | number = false;   // naming a new view, or renaming the view at this index
 
@@ -459,7 +543,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v ?? '');
 
   function results() {
-    const q = state.q.trim().toLowerCase();
+    const q = state.search.trim().toLowerCase();
     const dr = dateRange(state.dates);
     const conds = activeKeys().map((k) => [k, state.filters[k]] as const);
     const out = rows.filter((r) => {
@@ -599,6 +683,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
         : `<button type="button" class="dt-view-add" data-dt-add-view aria-label="${esc(L.addView)}">${icon.plus}<span class="dt-view-add-label">${esc(L.addView)}</span></button>`);
     if (naming !== false) { const n = viewsEl.querySelector<HTMLInputElement>('[data-dt-view-name]')!; n.focus(); n.select(); }
     if (shownLayout === 'rows') freezeColumns(cols);
+    notify();
   }
 
   // A short message at the bottom of the table
@@ -611,18 +696,31 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   }
 
   // Doing an action to some rows, from a row's menu or the selection bar
-  function act(a: Action, ids: string[], option?: string) {
-    const who = ids.length === 1 ? nameOf(byId(ids[0])) : many(ids.length);
+  // apply can return a promise: the table waits (busy) and redraws after; if it fails, it says so and changes nothing
+  async function act(a: Action, ids: string[], option?: string) {
+    const picked = ids.map((id) => selected.get(id) ?? byId(id)).filter(Boolean);
+    const who = picked.length === 1 ? nameOf(picked[0]) : many(picked.length);
+    closeMenu();
+    if (a.apply) {
+      root.setAttribute('aria-busy', 'true');
+      try {
+        await a.apply(picked, option);
+      } catch (err) {
+        console.error(err);
+        say(L.actionFailed(a.label));
+        return;
+      } finally {
+        root.removeAttribute('aria-busy');
+        if (signal.aborted) return;   // removed while it was busy
+      }
+    }
     if (a.removes) {
       const gone = new Set(ids);
       rows = rows.filter((r) => !gone.has(keyOf(r)));
       reindex();
       ids.forEach((id) => selected.delete(id));
-    } else {
-      a.apply?.(ids.map(byId), option);
     }
     say(`${who} ${a.done(option)}`);
-    closeMenu();
     render();
   }
 
@@ -976,7 +1074,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   };
   const switchTo = (next: State) => {
     state = copy(next);
-    search.value = state.q;
+    searchInput.value = state.search;
     page = 0;
     closeMenu();
     render();
@@ -1045,7 +1143,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       change(clearFilters);
       closeMenu();
     } else if (hit('[data-dt-clear]')) {
-      change(() => { state.q = ''; search.value = ''; clearFilters(); });
+      change(() => { state.search = ''; searchInput.value = ''; clearFilters(); });
       closeMenu();
 
     // Sorting by a header: one way, the other way, then back to the view's own sort.
@@ -1184,8 +1282,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       else act(a, [current.id]);
     } else if ((el = hit('[data-dt-bulk-do]'))) {
       const a = actionById(el.dataset.dtBulkDo!);
-      if (a.options) open(el, { kind: 'choices', action: a.id, ids: [...selected] }, keyboard);
-      else act(a, [...selected]);
+      if (a.options) open(el, { kind: 'choices', action: a.id, ids: [...selected.keys()] }, keyboard);
+      else act(a, [...selected.keys()]);
     } else if ((el = hit('[data-dt-choose]')) && current?.kind === 'choices') {
       act(actionById(current.action), current.ids, el.dataset.dtChoose);
     } else if ((el = hit('[data-dt-export]'))) {
@@ -1195,7 +1293,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     // Selection
     } else if (hit('[data-dt-select-page]')) {
       // Cards have no header checkbox, so the selection bar offers it: everything on this page
-      shownIds.forEach((id) => selected.add(id));
+      shownIds.forEach((id) => selected.set(id, byId(id)));
       render();
     } else if (hit('[data-dt-deselect]')) {
       selected.clear();
@@ -1227,8 +1325,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     } else if (hit('[data-dt-add-view]')) {
       naming = 'new';
       render();
+
+    // A click anywhere else on a row or card, for the app to open it
+    } else if (config.onRowClick && !hit('a, button, input, select, textarea, label, [data-dt-resize]') && (el = hit('[data-dt-body] tr, [data-dt-list] li'))) {
+      const r = byKey.get(el.querySelector<HTMLElement>('[data-dt-select]')?.dataset.dtSelect ?? '');
+      if (r) config.onRowClick(r, e as MouseEvent);
     }
   }, { signal });
+  root.toggleAttribute('data-row-click', !!config.onRowClick);
 
   // Selecting rows: one at a time, or everything on the page
   root.addEventListener('change', (e) => {
@@ -1244,10 +1348,10 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     }
     if (t.matches('[data-dt-select]')) {
       const id = t.dataset.dtSelect!;
-      if (t.checked) selected.add(id); else selected.delete(id);
+      if (t.checked) selected.set(id, byId(id)); else selected.delete(id);
       render();
     } else if (t.matches('[data-dt-select-all]')) {
-      shownIds.forEach((id) => (t.checked ? selected.add(id) : selected.delete(id)));
+      shownIds.forEach((id) => (t.checked ? selected.set(id, byId(id)) : selected.delete(id)));
       render();
     }
   }, { signal });
@@ -1283,7 +1387,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
 
   root.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
-    if (t === search) { state.q = t.value; page = 0; render(); }
+    if (t === searchInput) { state.search = t.value; page = 0; render(); }
     if (t.matches('.dt-dates input')) t.toggleAttribute('data-empty', !t.value);
     // Menu searches redraw just their list, so the box keeps focus
     const swap = (selector: string, html: string) => {
@@ -1392,6 +1496,68 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   watch?.observe(root);
   signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); tidy(); });
 
+  // Telling the app: after each draw, whatever changed since the last time (not on the first draw)
+  const publicState = (): TableState => ({ ...copy(state), page, pageSize, view: views[activeView].name });
+  const publicViews = (): SavedView[] => views.slice(1).map((v) => ({ name: v.name, state: copy(v.state) }));
+  let told: { state: string; selection: string; views: string } | null = null;
+  function notify() {
+    const st = publicState();
+    const now = { state: JSON.stringify(st), selection: [...selected.keys()].join('\u0000'), views: JSON.stringify(publicViews()) };
+    const was = told;
+    told = now;
+    if (!was) return;
+    if (now.state !== was.state) config.onStateChange?.(st);
+    if (now.selection !== was.selection) config.onSelectionChange?.([...selected.values()].map((r) => r.id), [...selected.values()]);
+    if (now.views !== was.views) config.onViewsChange?.(publicViews());
+  }
+
   render();
-  return () => stop.abort();
+
+  // The instance: the app's handle on the table
+  const destroy = () => stop.abort();
+  const instance: TableInstance = Object.assign(destroy, {
+    destroy,
+    root,
+    setRows(next: Row[]) {
+      rows = next;
+      reindex();
+      // Keep the selection of rows that are still there, as their new objects
+      for (const id of [...selected.keys()]) { const r = byKey.get(id); if (r) selected.set(id, r); else selected.delete(id); }
+      render();
+    },
+    getRows: () => rows,
+    getState: publicState,
+    setState(input: TableStateInput) {
+      if (input.view !== undefined) {
+        const i = views.findIndex((v) => v.name === input.view);
+        if (i >= 0) { activeView = i; state = copy(views[i].state); page = 0; }
+      }
+      state = normalise(input, state);
+      searchInput.value = state.search;
+      if (input.pageSize !== undefined && input.pageSize > 0) pageSize = Math.round(input.pageSize);
+      const filtering = input.search !== undefined || input.filters || input.dates || input.sort;
+      if (input.page !== undefined) page = Math.max(0, Math.round(input.page));
+      else if (filtering) page = 0;
+      closeMenu();
+      render();
+    },
+    getSelection: () => [...selected.values()].map((r) => r.id),
+    getSelectedRows: () => [...selected.values()],
+    setSelection(ids: Id[]) {
+      selected.clear();
+      for (const id of ids) { const r = byKey.get(String(id)); if (r) selected.set(String(id), r); }
+      render();
+    },
+    clearSelection() { selected.clear(); render(); },
+    getViews: publicViews,
+    setViews(next: SavedView[]) {
+      const current = views[activeView].name;
+      views = [views[0], ...next.map((v) => ({ name: v.name, state: normalise(v.state, fresh()) }))];
+      // Stay on the same view if it's still there (by name), else All
+      activeView = Math.max(0, views.findIndex((v) => v.name === current));
+      render();
+    },
+    refresh: () => render(),
+  });
+  return instance;
 }

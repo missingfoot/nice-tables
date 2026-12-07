@@ -1,29 +1,34 @@
 // nice-tables: one config-driven table. mountTable() puts a table in an element; mountTableTabs() puts several
 // behind folder tabs, loading each the first time its tab is picked. Both return a function that takes it away again.
 
-import { fillTable, type TableConfig } from './engine';
+import { fillTable, type TableConfig, type TableInstance } from './engine';
 import type { Labels } from './labels';
 import { tableMarkup, uniqueId } from './markup';
 
 export { icon } from './engine';
 export { avatarPresets, type AvatarConfig, type AvatarPreset } from './engine';
-export type { Action, CardContent, Column, Filter, Id, Row, Sort, TableConfig, Value, ViewPreset } from './engine';
+export type {
+  Action, CardContent, Column, DateFilter, Filter, FilterCondition, Id, Row, SavedView, Sort, TableConfig, TableInstance,
+  TableState, TableStateInput, Value, ViewPreset, ViewState,
+} from './engine';
 export { cells, escape, html, type CellContent, type CellContext, type CellRenderer, type CellType, type ImageOptions } from './cells';
 export { defaultLabels, type Labels } from './labels';
 export { tableMarkup } from './markup';
 
 /**
- * Puts a table in `root` and wires it up. Returns a function that removes it and stops it listening to the page.
- * If `root` already holds the table's markup (it has `[data-dt-search]`, as from tableMarkup() inside an element with
- * class "dt"), that markup is filled in as it is, and left in place when unmounted.
+ * Puts a table in `root` and wires it up. Returns its instance: methods to read and change it, and itself a function
+ * that removes it (so it can be used as an unmount function, as in 0.1). If `root` already holds the table's markup
+ * (it has `[data-dt-search]`, as from tableMarkup() inside an element with class "dt"), that markup is filled in as it
+ * is, and left in place when the table is removed.
  */
-export function mountTable(root: HTMLElement, config: TableConfig): () => void {
+export function mountTable(root: HTMLElement, config: TableConfig): TableInstance {
   if (root.querySelector('[data-dt-search]')) return fillTable(root, config);
   const el = blankTable(config.labels);
   if (config.name) { el.setAttribute('role', 'region'); el.setAttribute('aria-label', config.name); }
   root.append(el);
-  const stop = fillTable(el, config);
-  return () => { stop(); el.remove(); };
+  const table = fillTable(el, config);
+  const destroy = () => { table.destroy(); el.remove(); };
+  return Object.assign(destroy, { ...table, destroy });
 }
 
 /** An empty table, ready to fill */
@@ -59,11 +64,24 @@ export type TableTabsOptions = {
   selected?: number;
 };
 
+/** Mounted tabs. Call it (or destroy()) to remove them */
+export type TableTabsInstance = {
+  (): void;
+  destroy(): void;
+  /** Picks a tab, as a click on it would */
+  select(index: number): void;
+  /** The selected tab's index */
+  selected(): number;
+  /** The table on show, once its data has loaded */
+  table(): TableInstance | null;
+};
+
 /**
  * Folder tabs on top of a table: the selected tab joins the table below it, and picking another swaps its data in
- * (with click, or the arrow keys, Home and End once a tab has focus). Returns a function that removes them.
+ * (with click, or the arrow keys, Home and End once a tab has focus). Returns its instance, itself a function that
+ * removes them.
  */
-export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): () => void {
+export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): TableTabsInstance {
   const { label = 'Data in the table below' } = options;
   const tabs = options.tabs.map(asTab);
   const first = Math.min(Math.max(options.selected ?? 0, 0), tabs.length - 1);
@@ -106,14 +124,15 @@ export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): ()
   let table = panel(first);
   root.append(bar, table);
 
-  let stop = () => {};
+  let current: TableInstance | null = null;
+  const stop = () => { current?.destroy(); current = null; };
   let loading = 0;
   // Each tab's data loads when it's shown. A slow one that finishes after another tab was picked is dropped
   const load = async (i: number) => {
     const ticket = ++loading;
     const config = await tabs[i].load();
     if (ticket !== loading || signal.aborted) return;
-    stop = fillTable(table, config);
+    current = fillTable(table, config);
     const count = tabList[i].querySelector('.dt-ftab-count')!;
     if (tabs[i].count === undefined) count.textContent = String(config.rows.length);
   };
@@ -124,7 +143,6 @@ export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): ()
     const i = tabList.indexOf(tab as HTMLButtonElement);
     tabList.forEach((b) => { b.setAttribute('aria-selected', String(b === tab)); b.tabIndex = b === tab ? 0 : -1; });
     stop();
-    stop = () => {};
     const next = panel(i);
     table.replaceWith(next);
     table = next;
@@ -147,10 +165,16 @@ export function mountTableTabs(root: HTMLElement, options: TableTabsOptions): ()
   }, { signal });
 
   void load(first);
-  return () => {
+  const destroy = () => {
     stopAll.abort();
     stop();
     bar.remove();
     table.remove();
   };
+  return Object.assign(destroy, {
+    destroy,
+    select: (i: number) => { if (tabList[i]) choose(tabList[i]); },
+    selected: () => tabList.findIndex((b) => b.getAttribute('aria-selected') === 'true'),
+    table: () => current,
+  });
 }

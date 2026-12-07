@@ -411,6 +411,10 @@
 .dt-badge[data-tone="red"]    { background: var(--dt-red-bg);    color: var(--dt-red); }
 .dt-badge[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
 
+/* Rows the app opens on a click, and the wait while an action finishes */
+.dt[data-row-click] [data-dt-body] tr, .dt[data-row-click] .dt-list li { cursor: pointer; }
+.dt[aria-busy="true"] { cursor: progress; }
+
 /* Cells: alignment, and the built-in cells beyond text, badges and dates (see cells.ts) */
 .dt-table .dt-align-right { text-align: right; }
 .dt-table .dt-align-center { text-align: center; }

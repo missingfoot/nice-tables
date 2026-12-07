@@ -71,7 +71,7 @@ const unmount = mountTable(document.getElementById('referrals')!, config);
 unmount();
 ```
 
-`mountTable(root, config)` builds the table inside `root` and returns a function that removes it and stops it listening to the page. Several tables can share a page.
+`mountTable(root, config)` builds the table inside `root` and returns its instance (see [Control from the app](#control-from-the-app)). The instance is itself a function that removes the table and stops it listening to the page, as the return value was in 0.1. Several tables can share a page.
 
 If `root` already holds the table's markup (it contains `[data-dt-search]`), that markup is filled in as it is and left in place on unmount. `tableMarkup()` returns that markup as a string, for rendering it on the server; put it inside an element with class `dt` and pass that element to `mountTable`.
 
@@ -88,7 +88,16 @@ export function Referrals() {
 }
 ```
 
-The components mount the table after render and remove it on unmount. The table keeps its own state, so a new `config` object starts it afresh: make it once (with `useMemo`, or outside the component) rather than on every render. Both take `className` and `style` for their wrapping `div`. React and React DOM 18 or later are needed; they're optional peer dependencies.
+The components mount the table after render and remove it on unmount. `<DataTable>` takes the events as props (`onStateChange`, `onSelectionChange`, `onViewsChange`, `onRowClick`; new functions on each render are fine), a `rows` prop whose changes go in with `setRows`, and a ref that is the table's instance:
+
+```tsx
+const table = useRef<TableInstance>(null);
+
+<button onClick={() => table.current?.setState({ sort: { key: 'name', dir: 1 } })}>Sort by name</button>
+<DataTable ref={table} config={config} rows={rows} onSelectionChange={(ids) => setPicked(ids)} />
+```
+
+`<DataTableTabs>`'s ref is the tabs' instance. The table keeps its own state, so a new `config` object starts it afresh: make it once (with `useMemo`, or outside the component) rather than on every render. Both take `className` and `style` for their wrapping `div`. React and React DOM 18 or later are needed; they're optional peer dependencies.
 
 In React, a column's `render` and the card's hooks may also return React elements:
 
@@ -100,6 +109,48 @@ const config = useMemo(() => ({
 ```
 
 Each element gets a React root of its own in its cell, unmounted when the cell is drawn again (on sorting, filtering, paging or selecting) or the table goes. That's one root per cell on the page, made again on every redraw: fine for a page of 25 rows and a column or two, but strings (or `html`) are much cheaper for large pages or many custom columns. Elements render a moment after the table, as React roots do; context from the component around the table doesn't reach them.
+
+## Control from the app
+
+`mountTable` returns an instance for reading and changing the table from your own code:
+
+| Method | What it does |
+| --- | --- |
+| `setRows(rows)` | Replaces the rows, keeping the search, filters, sort and page, and the selection of rows that are still there. |
+| `getRows()` | The rows the table has (with any changes actions made). |
+| `getState()` | The table as it stands: a `TableState`. |
+| `setState(partial)` | Changes any part of the state, as if the visitor had. |
+| `getSelection()` | The selected rows' ids, in the order they were picked. |
+| `getSelectedRows()` | The selected rows. |
+| `setSelection(ids)` | Selects these rows (ids of rows the table doesn't have are ignored). |
+| `clearSelection()` | Selects nothing. |
+| `getViews()` | The saved views after All, as `SavedView`s. |
+| `setViews(views)` | Replaces them. The table stays on the same view if it's still there, else goes to All. |
+| `refresh()` | Draws the table again, after changing rows in place, say. |
+| `destroy()` | Removes the table. Calling the instance does the same. |
+| `root` | The table's element (class `dt`). |
+
+`TableState` has `search`; `filters`, a column's condition by key: `{ op: 'is' | 'not' | 'has' | 'lacks', values, text }`; `dates`, `{ preset, from, to }` where `preset` is `'today'`, `'7d'`, `'30d'`, `'month'`, `'lastmonth'` or `'custom'` (with `from` and `to` as YYYY-MM-DD); `sort`, the sort levels; `hidden`, `order`, `widths` and `frozen` for the columns; `density`; `layout`; `page` (from 0) and `pageSize`; and `view`, the name of the view it's on.
+
+`setState` takes any part of that. A filter can be a list of values, short for "is any of", and `sort` one level or several. Setting `view` switches to that view first, so `{ view: 'Urgent', page: 2 }` opens the Urgent view on its third page. Changing the search, filters, dates or sort goes back to the first page unless `page` says otherwise.
+
+```ts
+const table = mountTable(el, {
+  ...config,
+  initialViews: JSON.parse(localStorage.getItem('views') ?? 'null') ?? undefined,
+  onViewsChange: (views) => localStorage.setItem('views', JSON.stringify(views)),
+  onStateChange: (state) => history.replaceState(null, '', `?q=${encodeURIComponent(state.search)}`),
+  onSelectionChange: (ids) => (selectedCount.textContent = String(ids.length)),
+  onRowClick: (row) => openReferral(row.id),
+});
+
+table.setState({ filters: { urgency: ['Critical', 'High'] }, sort: { key: 'received', dir: 1 } });
+table.setSelection([1, 2, 3]);
+```
+
+The events come after the table has redrawn, only when something they report has changed, and not for the first draw. They fire for changes made with the methods too. `onRowClick` is for the mouse: give each row a link or an action as well, so keyboard users can open it.
+
+Saved views (`SavedView`, `{ name, state }`) hold everything in the state but the page. `onViewsChange` hands you all of them after All whenever one is added, saved, renamed or deleted; pass them back as `initialViews` and they replace the `views` presets (which are where a table with nothing kept starts). A kept view's state can be partial: what's missing comes from the table's defaults, and columns that no longer exist are dropped.
 
 ## Folder tabs
 
@@ -124,6 +175,8 @@ Each tab is either:
 - a `TableConfig` on its own: the tab is named by the config's `name` (or its plural noun, capitalised) and counted by its rows, so the whole tab is defined in one place.
 
 Options: `label` (what the tabs are, for screen readers; default "Data in the table below"), `tabs`, and `selected` (the index of the tab to start on; default 0).
+
+`mountTableTabs` returns an instance too, itself a function that removes the tabs, with `select(index)`, `selected()` and `table()` (the table on show, once loaded).
 
 Picking a tab starts its table afresh on new markup, as `load` is called again. The tabs use `role="tablist"`, `role="tab"` and `role="tabpanel"` with a roving tabindex: Tab reaches the selected tab, the left and right arrow keys move between tabs (wrapping round), and Home and End go to the first and last.
 
@@ -160,6 +213,11 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `card` | `{ sub?, badges?, corner?, render? }` | How a card shows a row. See [Cards](#cards). |
 | `actions` | `Action[]` | What can be done to rows, from the selection bar and each row's menu. See below. |
 | `onExport` | `(csv: string, rows: Row[]) => void` | Export hands the CSV here instead of downloading it as a file. Optional. |
+| `initialViews` | `SavedView[]` | Saved views to start with, in place of `views`: what `onViewsChange` gave you last time. Optional. |
+| `onStateChange` | `(state: TableState) => void` | After any change to the search, filters, sort, columns, layout, page or view. Optional. |
+| `onSelectionChange` | `(ids: Id[], rows: Row[]) => void` | After rows are selected or unselected. Optional. |
+| `onViewsChange` | `(views: SavedView[]) => void` | After a view is added, saved, renamed or deleted. Optional. |
+| `onRowClick` | `(row: Row, event: MouseEvent) => void` | A click on a row or card, anywhere but its checkbox, buttons, links and fields. Optional. |
 | `pageSize` | `number` | Rows on a page. Default 25. |
 | `pageSizes` | `number[]` | Page sizes to choose from in the pages menu (the "Page 1 of 3" button), like `[25, 50, 100]`. Left out, there's no choice. |
 | `locale` | `string` | The locale for dates (and the number and currency cells). Default `'en-GB'`. |
@@ -299,11 +357,11 @@ For pictures in any other column, `cells.image({ ratio, size, shape, fit, src, a
 | `icon` | `keyof typeof icon` | One of the built-in icons: `check`, `x`, `right`, `left`, `up`, `down`, `plus`, `more`, `person`, `done`, `archive`, `export`, `undo`, `pencil`, `trash`, `move`, `star`, `chevron`, `filter`, `pin`, `hide`, `width`. |
 | `options` | `string[]` | Choices that open in a submenu, like who to assign to. Optional. |
 | `removes` | `boolean` | Takes the rows away, like Archive. Shown last in a row's menu, under a line. Optional. |
-| `apply` | `(rows: Row[], option?: string) => void` | Changes the rows (change them in place). Not needed for `removes`. Optional. |
+| `apply` | `(rows: Row[], option?: string) => void \| Promise<void>` | Changes the rows (change them in place). It can return a promise: the table waits (marked busy), then redraws; if it fails, the table says "Couldn't finish …" and changes nothing. For `removes` it's optional, and the rows go once it's done. Optional. |
 | `done` | `(option?: string) => string` | The past tense for the confirmation, like "assigned to Team Beta". The message starts with the row's name or the number of rows. |
 | `disabled` | `(r: Row) => boolean` | Greyed out in a row's menu when it would do nothing. Optional. |
 
-Actions change the table's own copy of the data. To save changes elsewhere, do it in `apply` (and for `removes`, in `done`, which is called after the rows are taken away).
+Actions change the table's own copy of the data. To save changes elsewhere, do it in `apply`: for example, send them to your server and return the promise.
 
 ### Export
 

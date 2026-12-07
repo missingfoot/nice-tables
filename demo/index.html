@@ -24,6 +24,12 @@
     .score { display: inline-flex; gap: 2px; vertical-align: middle; }
     .score span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dt-text-dim); background: var(--dt-hover); }
     .score span.on { background: var(--dt-active-bg); color: var(--dt-active-text); }
+    /* The control demo's buttons and readouts */
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+    .controls button { height: 32px; padding: 0 12px; border: 1px solid #D0D0C8; border-radius: 8px; background: none; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
+    [data-theme="dark"] .controls button { border-color: #2A2A28; }
+    .readout { margin: 12px 0 0; padding: 10px 12px; border-radius: 8px; background: #F4F4EE; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+    [data-theme="dark"] .readout { background: #161614; }
     /* The projects' own card */
     .project-card { display: grid; gap: 4px; }
     .project-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -48,6 +54,19 @@
     <h2>Folder tabs</h2>
     <p>mountTableTabs(): two datasets, each loaded the first time its tab is picked.</p>
     <div id="tabs"></div>
+
+    <h2>Control from the app</h2>
+    <p>The page drives the table through its instance (setState, setSelection, setRows), and hears about changes through onStateChange, onSelectionChange and onRowClick. Saved views are kept in this browser with onViewsChange and come back as initialViews. Mark booked waits a moment (an async apply); Send letter always fails.</p>
+    <div class="controls">
+      <button type="button" data-control="urgent">Show urgent, oldest first</button>
+      <button type="button" data-control="select">Select the first three</button>
+      <button type="button" data-control="clear">Clear selection</button>
+      <button type="button" data-control="add">Add a referral</button>
+      <button type="button" data-control="reset">Reset</button>
+      <button type="button" data-control="forget">Forget saved views</button>
+    </div>
+    <div id="control"></div>
+    <pre class="readout" id="control-readout">Change something in the table.</pre>
 
     <h2>Custom cells</h2>
     <p>Built-in cells (money, progress, stars, tags, yes or no, links), a custom score cell, and a Health column worked out from other values that still sorts, filters, searches and exports.</p>

@@ -1,8 +1,8 @@
 // The React wrappers, rendered into the demo page
-import { StrictMode, useMemo } from 'react';
+import { StrictMode, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DataTable, DataTableTabs } from '../src/react';
-import type { TableTab } from '../src/index';
+import type { TableInstance, TableTab } from '../src/index';
 import projects from './data/projects';
 import tasks from './data/tasks';
 
@@ -22,9 +22,15 @@ function App({ tabs }: { tabs: TableTab[] }) {
     const p = projects();
     return { ...p, columns: p.columns.map((c) => (c.key === 'score' ? { ...c, render: (v: unknown) => <Score value={Number(v)} /> } : c)) };
   }, []);
+  const table = useRef<TableInstance>(null);
+  const [picked, setPicked] = useState(0);
   return (
     <>
-      <div data-react-single><DataTable config={config} /></div>
+      <div className="controls">
+        <button type="button" data-react-sort onClick={() => table.current?.setState({ sort: { key: 'task', dir: 1 } })}>Sort by task (through the ref)</button>
+        <span data-react-picked>{picked} selected</span>
+      </div>
+      <div data-react-single><DataTable ref={table} config={config} onSelectionChange={(ids) => setPicked(ids.length)} /></div>
       <div data-react-cells style={{ marginTop: 32 }}><DataTable config={withScores} /></div>
       <div data-react-tabs style={{ marginTop: 32 }}><DataTableTabs tabs={tabs} label="Data in the React table below" selected={1} /></div>
     </>

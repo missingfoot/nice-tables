@@ -4,11 +4,11 @@
 // A column's `render` and the card's hooks may return React elements here: each is drawn into its cell with its own
 // React root, which is unmounted when the cell is drawn again or the table goes.
 
-import { isValidElement, useEffect, useRef, type CSSProperties, type ReactElement } from 'react';
+import { forwardRef, isValidElement, useEffect, useImperativeHandle, useRef, type CSSProperties, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CellContent, CellContext } from './cells';
-import type { CardContent, Column, Row, TableConfig, Value } from './engine';
-import { mountTable, mountTableTabs, type TableTab } from './index';
+import type { CardContent, Column, Id, Row, SavedView, TableConfig, TableInstance, TableState, Value } from './engine';
+import { mountTable, mountTableTabs, type TableTab, type TableTabsInstance } from './index';
 
 /** A column whose `render` may also return a React element */
 export type ReactColumn = Omit<Column, 'render'> & {
@@ -60,16 +60,55 @@ export function withReact(config: ReactTableConfig): TableConfig {
 
 export type DataTableProps = {
   config: ReactTableConfig;
+  /** The rows, if they change: new rows go in with setRows, keeping the table's state (a new config starts it afresh) */
+  rows?: Row[];
+  onStateChange?: (state: TableState) => void;
+  onSelectionChange?: (ids: Id[], rows: Row[]) => void;
+  onViewsChange?: (views: SavedView[]) => void;
+  onRowClick?: (row: Row, event: MouseEvent) => void;
   className?: string;
   style?: CSSProperties;
 };
 
-/** One table. The wrapper is a plain div; the table goes inside it */
-export function DataTable({ config, className, style }: DataTableProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => mountTable(ref.current!, withReact(config)), [config]);
-  return <div ref={ref} className={className} style={style} />;
-}
+const methods = ['setRows', 'getRows', 'getState', 'setState', 'getSelection', 'getSelectedRows', 'setSelection', 'clearSelection', 'getViews', 'setViews', 'refresh'] as const;
+
+/** One table. The wrapper is a plain div; the table goes inside it. Its ref is the table's instance (see TableInstance),
+ *  which stays the same object even when a new config starts the table afresh */
+export const DataTable = forwardRef<TableInstance, DataTableProps>(function DataTable({ config, rows, className, style, ...events }, ref) {
+  const el = useRef<HTMLDivElement>(null);
+  const table = useRef<TableInstance | null>(null);
+  // The latest callbacks, so new functions on each render don't start the table afresh
+  const latest = useRef(events);
+  latest.current = events;
+  const firstRows = useRef(rows);
+
+  useImperativeHandle(ref, () => {
+    const destroy = () => table.current?.destroy();
+    const handle = Object.fromEntries(methods.map((m) => [m, (...args: unknown[]) => (table.current?.[m] as ((...a: unknown[]) => unknown) | undefined)?.(...args)]));
+    return Object.assign(destroy, handle, { destroy, get root() { return table.current?.root as HTMLElement; } }) as unknown as TableInstance;
+  }, []);
+
+  useEffect(() => {
+    const t = mountTable(el.current!, {
+      ...withReact(config),
+      ...(firstRows.current ? { rows: firstRows.current } : {}),
+      onStateChange: (s) => latest.current.onStateChange?.(s),
+      onSelectionChange: (ids, r) => latest.current.onSelectionChange?.(ids, r),
+      onViewsChange: (v) => latest.current.onViewsChange?.(v),
+      onRowClick: config.onRowClick || events.onRowClick ? (r, e) => (latest.current.onRowClick ?? config.onRowClick)?.(r, e) : undefined,
+    });
+    table.current = t;
+    return () => { t(); if (table.current === t) table.current = null; };
+  }, [config]);
+
+  // New rows go in without starting afresh
+  useEffect(() => {
+    if (rows && table.current && rows !== table.current.getRows()) table.current.setRows(rows);
+    firstRows.current = rows;
+  }, [rows]);
+
+  return <div ref={el} className={className} style={style} />;
+});
 
 export type DataTableTabsProps = {
   /** Each tab: a TableTab that loads its table when picked, or a TableConfig */
@@ -82,11 +121,25 @@ export type DataTableTabsProps = {
   style?: CSSProperties;
 };
 
-/** Folder tabs with a table under them, one dataset per tab */
-export function DataTableTabs({ tabs, label, selected, className, style }: DataTableTabsProps) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => mountTableTabs(ref.current!, { tabs, label, selected }), [tabs, label, selected]);
-  return <div ref={ref} className={className} style={style} />;
-}
+/** Folder tabs with a table under them, one dataset per tab. Its ref is the tabs' instance (select a tab, reach the table) */
+export const DataTableTabs = forwardRef<TableTabsInstance, DataTableTabsProps>(function DataTableTabs({ tabs, label, selected, className, style }, ref) {
+  const el = useRef<HTMLDivElement>(null);
+  const inst = useRef<TableTabsInstance | null>(null);
+  useImperativeHandle(ref, () => {
+    const destroy = () => inst.current?.destroy();
+    return Object.assign(destroy, {
+      destroy,
+      select: (i: number) => inst.current?.select(i),
+      selected: () => inst.current?.selected() ?? -1,
+      table: () => inst.current?.table() ?? null,
+    });
+  }, []);
+  useEffect(() => {
+    const t = mountTableTabs(el.current!, { tabs, label, selected });
+    inst.current = t;
+    return () => { t(); inst.current = null; };
+  }, [tabs, label, selected]);
+  return <div ref={el} className={className} style={style} />;
+});
 
-export type { TableConfig, TableTab };
+export type { TableConfig, TableInstance, TableTab, TableTabsInstance };
