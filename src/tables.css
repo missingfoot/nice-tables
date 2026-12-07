@@ -411,6 +411,29 @@
 .dt-badge[data-tone="red"]    { background: var(--dt-red-bg);    color: var(--dt-red); }
 .dt-badge[data-tone="purple"] { background: var(--dt-purple-bg); color: var(--dt-purple); }
 
+/* Cells: alignment, and the built-in cells beyond text, badges and dates (see cells.ts) */
+.dt-table .dt-align-right { text-align: right; }
+.dt-table .dt-align-center { text-align: center; }
+.dt-table th.dt-align-right .dt-name { flex-direction: row-reverse; }
+.dt-rating { display: inline-flex; gap: 1px; vertical-align: middle; }
+.dt .dt-rating svg { width: 14px; height: 14px; color: var(--dt-border); stroke-width: 1.5; }
+.dt .dt-rating svg.is-on { color: var(--dt-text); fill: currentColor; }
+.dt-meter { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; font-variant-numeric: tabular-nums; }
+.dt-meter-bar { display: block; width: 64px; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--dt-text) 12%, var(--dt-bg)); overflow: hidden; }
+.dt-meter-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--dt-active-bg); }
+.dt-meter-n { min-width: 3ch; font-size: 13px; color: var(--dt-text-dim); text-align: right; }
+.dt-bool { display: inline-flex; align-items: center; color: var(--dt-text-dim); }
+.dt-bool.is-on { color: var(--dt-text); }
+.dt-img { display: block; max-width: none; margin: 0; background: var(--dt-hover); }
+.dt-img[data-shape="rounded"] { border-radius: 4px; }
+.dt-img[data-shape="circle"] { border-radius: 50%; }
+.dt-link { color: inherit; text-decoration: underline; text-decoration-color: var(--dt-border); text-underline-offset: 3px; }
+.dt-link:hover { text-decoration-color: currentColor; }
+.dt-tags { display: inline-flex; flex-wrap: nowrap; gap: 4px; vertical-align: middle; }
+.dt-table td > .dt-tags:first-child { margin-left: -8px; }
+/* Cells drawn by React (or any node) sit inline like text */
+.dt [data-dt-slot], .dt .dt-react { display: contents; }
+
 /* Cards, for narrow screens */
 .dt-list { display: none; margin: 0; padding: 0; list-style: none; }
 .dt .dt-list li {
@@ -442,6 +465,10 @@
 .dt-list .dt-more { grid-area: more; }
 .dt-list-sub { grid-area: sub; }
 .dt-list-badges { grid-area: badges; }
+/* A card the app draws itself: the checkbox, its body, and the ⋯ button */
+.dt .dt-list li.dt-list-custom { grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "check body more"; align-items: start; }
+.dt-list-custom .dt-check { margin-top: 2px; }
+.dt-list-body { grid-area: body; min-width: 0; }
 .dt .dt-list li::before { content: none; }
 .dt .dt-list li:last-child { border-bottom: 0; }
 .dt-list-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; min-width: 0; }

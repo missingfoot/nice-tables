@@ -7,7 +7,7 @@ export default defineConfig({
   dts: true,
   clean: true,
   target: 'es2022',
-  external: ['react', 'react/jsx-runtime'],
+  external: ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client'],
   onSuccess: async () => {
     copyFileSync('src/tables.css', 'dist/style.css');
     // The React components use hooks: mark them for React Server Components (Next.js and the like)

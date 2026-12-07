@@ -137,6 +137,60 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     await page.waitForFunction(() => document.querySelector('#tabs [data-dt-range]')?.textContent === '1–25 of 64');
   });
 
+  console.log('Custom cells');
+  const cellsT = page.locator('#cells .dt');
+  const colIndex = (t, label) => t.locator('thead th').evaluateAll((ths, l) => ths.findIndex((th) => th.textContent.trim().startsWith(l)), label);
+  const columnText = async (t, label) => { const i = await colIndex(t, label); return t.locator('[data-dt-body] tr').evaluateAll((trs, i) => trs.map((tr) => tr.children[i].textContent.trim()), i); };
+  await check('built-in cells draw (money, progress, stars, tags, yes or no, link)', async () => {
+    const first = cellsT.locator('[data-dt-body] tr').first();
+    expect(await first.locator('.dt-meter-bar > span').count() === 1, 'no progress bar');
+    expect(/^\d+ out of 5$/.test(await first.locator('.dt-rating').getAttribute('aria-label')), 'no rating label');
+    expect(await first.locator('.dt-rating svg').count() === 5, 'not five stars');
+    expect((await columnText(cellsT, 'Budget')).every((b) => /^£\d{1,3}(,\d{3})*$/.test(b)), 'budget not money');
+    expect(await first.locator('.dt-tags .dt-badge').count() >= 1, 'no tags');
+    expect(await cellsT.locator('[data-dt-body] .dt-bool').count() === 24, 'no yes or no cells');
+    const link = first.locator('a.dt-link');
+    expect((await link.getAttribute('href')).startsWith('https://example.com/') && await link.getAttribute('target') === '_blank', 'link wrong');
+    const align = await first.evaluate((tr, i) => getComputedStyle(tr.children[i]).textAlign, await colIndex(cellsT, 'Budget'));
+    expect(align === 'right', `money aligned ${align}`);
+  });
+  await check('a custom cell renders as HTML (not escaped text)', async () => {
+    const s = cellsT.locator('[data-dt-body] tr').first().locator('.score');
+    expect(await s.locator('span').count() === 5, 'score not five steps');
+    const on = await s.locator('span.on').count();
+    expect(on >= 1 && on <= 5, `score filled ${on}`);
+    expect(!(await cellsT.locator('[data-dt-body]').textContent()).includes('<span'), 'markup shown as text');
+  });
+  await check('a derived column sorts, filters and exports', async () => {
+    await cellsT.locator('[data-dt-sort="health"]').click();
+    const h = await columnText(cellsT, 'Health');
+    const order = ['At risk', 'On track', 'Done'];
+    expect(h.every((x, i) => i === 0 || order.indexOf(h[i - 1]) <= order.indexOf(x)), `not sorted: ${h.join(', ')}`);
+    await cellsT.locator('[data-dt-open="filters"]').click();
+    await cellsT.locator('[data-dt-cat="health"]').click();
+    await cellsT.locator('[data-dt-toggle="health"][data-value="On track"]').click();
+    await page.keyboard.press('Escape');
+    const after = await columnText(cellsT, 'Health');
+    expect(after.length > 0 && after.every((x) => x === 'On track'), `filter gave ${after.join(', ')}`);
+    await cellsT.locator('[data-dt-open="export"]').click();
+    const [download] = await Promise.all([page.waitForEvent('download'), cellsT.locator('[data-dt-export="view"]').click()]);
+    const csv = fs.readFileSync(await download.path(), 'utf8').split('\r\n');
+    expect(csv[0].startsWith('Project,Lead,Health,Progress,Score'), `header ${csv[0]}`);
+    expect(csv.slice(1).every((l) => l.split(',')[2] === 'On track'), 'export not the derived value');
+    await cellsT.locator('[data-dt-chips] [data-dt-clear]').click();
+  });
+  await check('a custom card body (a DOM node) shows in cards', async () => {
+    await cellsT.locator('[data-dt-open="view"]').click();
+    await cellsT.locator('[data-dt-layout="cards"]').click();
+    await page.keyboard.press('Escape');
+    const li = cellsT.locator('[data-dt-list] li').first();
+    expect(await li.locator('.project-card strong').count() === 1, 'no custom card');
+    expect(await li.locator('[data-dt-select]').count() === 1 && await li.locator('[data-dt-row]').count() === 1, 'checkbox or ⋯ missing');
+    await cellsT.locator('[data-dt-open="view"]').click();
+    await cellsT.locator('[data-dt-layout="rows"]').click();
+    await page.keyboard.press('Escape');
+  });
+
   console.log('Settings');
   const settings = page.locator('#settings .dt');
   await check('labels, locale and page size apply', async () => {
@@ -193,6 +247,14 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     }
     await page.waitForFunction(() => document.querySelectorAll('[data-react-single] [data-dt-body] tr').length === 25, null, { timeout: 5000 });
   });
+  await check('<DataTable> draws React elements in cells, and cleans them up', async () => {
+    const t = page.locator('[data-react-cells] .dt');
+    await page.waitForFunction(() => document.querySelectorAll('[data-react-cells] [data-react-score]').length === 24);
+    expect(await t.locator('[data-react-score] span').count() === 120, 'scores not drawn');
+    await t.locator('[data-dt-sort="name"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-react-cells] [data-react-score]').length === 24);
+    expect(await t.locator('.dt-react').count() === 24, `React hosts ${await t.locator('.dt-react').count()}`);
+  });
   await check('<DataTableTabs> mounts with the chosen tab and switches', async () => {
     const t = page.locator('[data-react-tabs]');
     expect(await t.locator('.dt-ftabs').count() === 1 && await t.locator('.dt').count() === 1, 'tabs or table doubled');
@@ -210,6 +272,17 @@ function expect(ok, msg) { if (!ok) throw new Error(msg); }
     expect(await bg() === 'rgb(15, 15, 14)', `dark background was ${await bg()}`);
     const tabBg = await tabs.locator('.dt-ftab[aria-selected="true"]').evaluate((el) => getComputedStyle(el).backgroundColor);
     expect(tabBg === 'rgb(15, 15, 14)', `selected tab was ${tabBg}`);
+  });
+
+  console.log('Package');
+  await check('html`` escapes values and nests; links refuse javascript:', async () => {
+    const m = await import(require('node:url').pathToFileURL(path.join(__dirname, '..', 'dist', 'index.js')).href);
+    const out = String(m.html`<b title="${'"x"'}">${'<i>'}${m.html`<em>${'&'}</em>`}${['<a>', m.html`<br>`]}</b>`);
+    expect(out === '<b title="&quot;x&quot;">&lt;i&gt;<em>&amp;</em>&lt;a&gt;<br></b>', `got ${out}`);
+    const ctx = { column: { key: 'x', label: 'X' }, where: 'row', locale: 'en-GB', labels: m.defaultLabels, tone: () => 'grey', onCleanup() {} };
+    expect(!String(m.cells.link()('javascript:alert(1)', { id: 1 }, ctx)).includes('href'), 'javascript: link kept');
+    expect(String(m.cells.link()('/a?b=1', { id: 1 }, ctx)).includes('href="/a?b=1"'), 'relative link dropped');
+    expect(String(m.cells.currency('EUR')(1234.5, { id: 1 }, { ...ctx, locale: 'de-DE' })).replace(/\s/g, ' ') === '1.235 €', 'currency wrong');
   });
 
   await check('no console errors', async () => {

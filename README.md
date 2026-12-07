@@ -88,7 +88,18 @@ export function Referrals() {
 }
 ```
 
-The components mount the table after render and remove it on unmount. The table keeps its own state, so a new `config` object starts it afresh: make it once (with `useMemo`, or outside the component) rather than on every render. Both take `className` and `style` for their wrapping `div`. React 18 or later is needed; it's an optional peer dependency.
+The components mount the table after render and remove it on unmount. The table keeps its own state, so a new `config` object starts it afresh: make it once (with `useMemo`, or outside the component) rather than on every render. Both take `className` and `style` for their wrapping `div`. React and React DOM 18 or later are needed; they're optional peer dependencies.
+
+In React, a column's `render` and the card's hooks may also return React elements:
+
+```tsx
+const config = useMemo(() => ({
+  ...projects,
+  columns: projects.columns.map((c) => (c.key === 'score' ? { ...c, render: (v) => <Score value={Number(v)} /> } : c)),
+}), []);
+```
+
+Each element gets a React root of its own in its cell, unmounted when the cell is drawn again (on sorting, filtering, paging or selecting) or the table goes. That's one root per cell on the page, made again on every redraw: fine for a page of 25 rows and a column or two, but strings (or `html`) are much cheaper for large pages or many custom columns. Elements render a moment after the table, as React roots do; context from the component around the table doesn't reach them.
 
 ## Folder tabs
 
@@ -121,7 +132,7 @@ In React: `<DataTableTabs tabs={tabs} label="…" selected={0} />`, with `tabs` 
 ## TableConfig
 
 ```ts
-type Value = string | number;
+type Value = string | number | boolean | null | undefined | string[];
 type Id = string | number;
 type Row = { id: Id } & Record<string, Value>;
 ```
@@ -146,7 +157,7 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | `search` | `string[]` | Which columns the search box looks in. |
 | `sort` | `Sort` | The starting sort: `{ key, dir: 1 \| -1 }` (1 is ascending). |
 | `views` | `ViewPreset[]` | Saved views besides All: `{ name, filters?, sort? }`, where `filters` maps a column to the values it must be (`{ urgency: ['Critical', 'High'] }`) and `sort` is a `Sort` or a list of them. |
-| `card` | `{ sub, badges, corner? }` | How a card shows a row: `sub` is its second line, `badges` the values shown as badges, and `corner` what goes top right (the date, unless this says otherwise). |
+| `card` | `{ sub?, badges?, corner?, render? }` | How a card shows a row. See [Cards](#cards). |
 | `actions` | `Action[]` | What can be done to rows, from the selection bar and each row's menu. See below. |
 | `onExport` | `(csv: string, rows: Row[]) => void` | Export hands the CSV here instead of downloading it as a file. Optional. |
 | `pageSize` | `number` | Rows on a page. Default 25. |
@@ -160,9 +171,86 @@ Each row needs a unique `id`, a number or a string. Ids are compared as strings,
 | --- | --- | --- |
 | `key` | `string` | The row's field. |
 | `label` | `string` | The header. |
-| `type` | `'text' \| 'badge' \| 'date'` | Plain text (the default), a coloured badge (see `tone`), or a date shown as "27 Nov". |
+| `type` | `CellType` | A built-in cell: `'text'` (the default), `'badge'`, `'date'`, `'number'`, `'currency'`, `'rating'`, `'progress'`, `'boolean'`, `'image'`, `'link'` or `'tags'`. See [Cells](#cells). |
+| `render` | `(value, row, ctx) => string \| Node` | Draws the cell, in place of `type`. A string is trusted HTML; a node is put in the cell. Optional. |
 | `empty` | `Value` | A value shown as a dash, like "Unassigned" or an unrated 0. Optional. |
-| `format` | `(v: Value) => string` | How to show the value, like "12 h" or stars. Text filters match both the stored and the shown value. Optional. |
+| `format` | `(v: Value, row: Row) => string` | How a text cell shows the value, like "12 h". Text filters match both the stored and the shown value. Optional. |
+| `align` | `'left' \| 'center' \| 'right'` | Where the value sits. Numbers and money default to the right. Optional. |
+| `width` | `number` | A starting width in pixels. Dragging the header's edge still changes it. Optional. |
+| `sortValue` | `(row) => string \| number` | What the column sorts by, if not the value. Optional. |
+| `searchValue` | `(row) => string` | What the search box finds in this column (if it's in `search`), if not the value. Optional. |
+| `filterValue` | `(row) => string \| string[]` | What filters match, if not the value. With several, any of them can match. Optional. |
+| `exportValue` | `(row) => string \| number` | What goes in the CSV, if not the value. Optional. |
+
+With these, a column can be worked out from others and still behave like any other column:
+
+```ts
+const health = (r: Row) => (r.progress >= 100 ? 'Done' : r.due - today < 14 * day ? 'At risk' : 'On track');
+
+{
+  key: 'health', label: 'Health',
+  render: (_v, row, ctx) => cells.badge()(health(row), row, ctx),
+  sortValue: (row) => ['At risk', 'On track', 'Done'].indexOf(health(row)),
+  filterValue: health,
+  searchValue: health,
+  exportValue: health,
+}
+```
+
+### Cells
+
+Every column type is drawn by a renderer from `cells`, and a column's own `render` works the same way, so a custom cell is no different from a built-in one. A renderer gets the value, the row and a context, and returns a string of HTML or a DOM node:
+
+```ts
+import { cells, html, escape, type CellRenderer } from 'nice-tables';
+
+// A score from 1 to 5 as five numbered steps, filled up to the score
+const score: CellRenderer = (v) =>
+  html`<span class="score" role="img" aria-label="${`Score ${v} out of 5`}">${
+    [1, 2, 3, 4, 5].map((i) => html`<span${i <= Number(v) ? html` class="on"` : ''}>${i}</span>`)
+  }</span>`;
+
+columns: [
+  { key: 'score', label: 'Score', render: score },
+  { key: 'budget', label: 'Budget', render: cells.currency('EUR') },
+  { key: 'site', label: 'Site', render: cells.link({ text: (r) => String(r.name), newTab: true }) },
+]
+```
+
+A string from `render` is trusted HTML: the table puts it in as it is, so escape anything from your data. `html` is a tagged template that escapes every value put into it (lists are joined), and `escape(value)` escapes one value. What `html` and the built-in cells return is already safe, so they nest inside `html` without being escaped twice; it behaves like a string anywhere you use it, though `typeof` says `'object'`.
+
+A node is put in the cell as it is. If a renderer starts something that needs stopping (a listener, a timer, a framework root), it can say how with `ctx.onCleanup(fn)`, which runs when the cell is drawn again or the table is removed.
+
+The context (`CellContext`) has the `column`, `where` (`'row'` or `'card'`), the table's `locale` and `labels`, `tone(value)` for a value's colour, and `onCleanup`.
+
+The built-in cells, each a function that returns a renderer (the column `type` uses them with no options):
+
+| Cell | Shows |
+| --- | --- |
+| `cells.text()` | The value as text, through the column's `format`. |
+| `cells.badge()` | The value on a coloured pill (see `tone`). |
+| `cells.date(options?)` | A timestamp as a date, "27 Nov" by default; `options` are `Intl.DateTimeFormat` options (always UTC). |
+| `cells.number(options?)` | A number in the table's locale; `options` are `Intl.NumberFormat` options. |
+| `cells.currency(code = 'GBP', options?)` | Money, in whole units unless `options` say otherwise. |
+| `cells.rating({ max = 5 })` | Stars for a number from 0 to `max`. |
+| `cells.progress({ max = 100, label = true })` | A bar filled to the value, with the percentage beside it. |
+| `cells.boolean()` | A tick for true, a faint dash for false. |
+| `cells.image({ ratio, size, shape, fit, src, alt })` | A picture, the value being its URL unless `src` says otherwise. See [Avatars and images](#avatars-and-images). |
+| `cells.link({ href, text, newTab })` | A link. The value is the address and the text unless `href` and `text` say otherwise. Only web, mail, phone and same-site addresses become links. |
+| `cells.tags()` | A list (or a comma-separated string) as badges. |
+
+### Cards
+
+On narrow screens (or when picked in the View menu) each row is a card: the checkbox, the avatar, the name and something top right, a second line, badges, and the ⋯ menu.
+
+| Key | Type | What it does |
+| --- | --- | --- |
+| `sub` | `(row, ctx) => string \| Node` | The second line. |
+| `badges` | `(row, ctx) => (string \| Node)[] \| Node` | Values to show as badges, with their tones (or nodes). |
+| `corner` | `(row, ctx) => string \| Node` | What goes top right: the date unless this says otherwise. |
+| `render` | `(row, ctx) => string \| Node` | Replaces the card's whole body (everything but the checkbox and ⋯). A string is trusted HTML, as in `render` for a column. |
+
+Strings from `sub`, `badges` and `corner` are text, not HTML, so they need no escaping; return a node for anything more.
 
 ### Filter
 

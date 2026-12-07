@@ -20,6 +20,15 @@
     .theme button { height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 14px; color: inherit; cursor: pointer; }
     .theme button[aria-pressed="true"] { background: #FDFDF9; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
     [data-theme="dark"] .theme button[aria-pressed="true"] { background: #0F0F0E; }
+    /* The demo's own cell: a score from 1 to 5 as numbered steps */
+    .score { display: inline-flex; gap: 2px; vertical-align: middle; }
+    .score span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 5px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--dt-text-dim); background: var(--dt-hover); }
+    .score span.on { background: var(--dt-active-bg); color: var(--dt-active-text); }
+    /* The projects' own card */
+    .project-card { display: grid; gap: 4px; }
+    .project-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .project-card-top strong { font-weight: 500; }
+    .project-card-sub { font-size: 13px; color: var(--dt-text-dim); }
   </style>
 </head>
 <body>
@@ -39,6 +48,10 @@
     <h2>Folder tabs</h2>
     <p>mountTableTabs(): two datasets, each loaded the first time its tab is picked.</p>
     <div id="tabs"></div>
+
+    <h2>Custom cells</h2>
+    <p>Built-in cells (money, progress, stars, tags, yes or no, links), a custom score cell, and a Health column worked out from other values that still sorts, filters, searches and exports.</p>
+    <div id="cells"></div>
 
     <h2>Settings</h2>
     <p>The tasks again with German dates (locale "de-DE"), some labels reworded, and 10 rows a page with a choice of 10, 25 or 50 in the pages menu.</p>

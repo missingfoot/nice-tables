@@ -1,0 +1,147 @@
+// Cell renderers: how a value shows in a table cell (and in a card). The built-in column types are made with these,
+// and a column's own `render` works the same way, so custom cells are equal to the built-in ones.
+// A renderer returns trusted HTML (a string), or a DOM node to put in the cell. Escape anything from the data:
+// html`` escapes everything put into it, and escape() escapes one value.
+
+import type { Column, Row, Value } from './engine';
+import type { Labels } from './labels';
+
+export type CellContext = {
+  /** The column being drawn (for a card's hooks, the title column) */
+  column: Column;
+  /** In a table row or a card */
+  where: 'row' | 'card';
+  /** The table's locale, for Intl formatting */
+  locale: string;
+  /** The table's words, like labels.yes */
+  labels: Labels;
+  /** A value's colour, from the config's `tone`: blue, green, yellow, orange, red, purple or grey */
+  tone: (value: string) => string;
+  /** Runs when this cell is redrawn or the table is removed, to tidy up anything the renderer started */
+  onCleanup: (fn: () => void) => void;
+};
+
+/** Trusted HTML (escape the data in it), a DOM node, or nothing */
+export type CellContent = string | Node | null | undefined;
+export type CellRenderer = (value: Value, row: Row, ctx: CellContext) => CellContent;
+
+/** Escapes a value for HTML: & < > " and ' */
+export const escape = (s: unknown): string =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/** A tagged template that escapes every value put into it: html`<b>${name}</b>`. Arrays are joined, unescaped
+ *  only if they came from html`` too (which returns a Trusted string) */
+export function html(strings: TemplateStringsArray, ...values: unknown[]): string {
+  const part = (v: unknown): string => (v instanceof Trusted ? v.html : Array.isArray(v) ? v.map(part).join('') : escape(v));
+  return new Trusted(strings.reduce((out, s, i) => out + s + (i < values.length ? part(values[i]) : ''), '')) as unknown as string;
+}
+/** What html`` (and every built-in cell) returns: a string that's already safe, so putting one inside html`` doesn't
+ *  escape it twice. It works anywhere a string does (`${x}`, x + '', innerHTML), though typeof says 'object' */
+class Trusted extends String {
+  constructor(readonly html: string) { super(html); }
+}
+const trust = (s: string) => new Trusted(s) as unknown as string;
+
+const svg = (d: string, cls = '') => `<svg${cls ? ` class="${cls}"` : ''} viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const starPath = '<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6Z"/>';
+const num = (v: Value) => (typeof v === 'number' ? v : Number(v));
+const list = (v: Value): string[] => (Array.isArray(v) ? v : v === null || v === undefined || v === '' ? [] : String(v).split(',').map((s) => s.trim()).filter(Boolean));
+
+// Intl formatters are slow to make, so each locale and set of options gets one, made once
+const made = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>();
+function formatter<T extends Intl.NumberFormat | Intl.DateTimeFormat>(kind: 'n' | 'd', locale: string, options: object): T {
+  const key = `${kind}|${locale}|${JSON.stringify(options)}`;
+  let f = made.get(key);
+  if (!f) made.set(key, (f = kind === 'n' ? new Intl.NumberFormat(locale, options) : new Intl.DateTimeFormat(locale, options)));
+  return f as T;
+}
+
+export type ImageOptions = {
+  /** Width to height, like '4/3' or 0.75 (default 1) */
+  ratio?: string | number;
+  /** The image's height in pixels (default 32) */
+  size?: number;
+  shape?: 'circle' | 'rounded' | 'square';
+  fit?: 'cover' | 'contain';
+  /** The image's URL, if it isn't the cell's value */
+  src?: (row: Row) => string | undefined;
+  /** Text for screen readers (default none: the image is decoration) */
+  alt?: (row: Row) => string;
+};
+
+/** Turns '4/3', '16/9' or 0.75 into a number: width over height */
+export function ratioOf(r: string | number | undefined, fallback = 1): number {
+  if (typeof r === 'number') return r > 0 ? r : fallback;
+  if (!r) return fallback;
+  const [w, h] = r.split('/').map(Number);
+  return w > 0 && h > 0 ? w / h : w > 0 && !h ? w : fallback;
+}
+
+/** Links only go to web, mail and phone addresses, or somewhere on the same site: never javascript: */
+const safeHref = (href: string) => (/^(https?:|mailto:|tel:|\/|#|\.)/i.test(href.trim()) || !/^[a-z][a-z0-9+.-]*:/i.test(href.trim()) ? href.trim() : '');
+
+/** The built-in cells. Each returns a renderer, to use as a column's `render`; the column `type`s use them too */
+export const cells = {
+  /** The value as text, through the column's `format` if it has one */
+  text: (): CellRenderer => (v, r, ctx) => trust(escape(ctx.column.format ? ctx.column.format(v, r) : Array.isArray(v) ? v.join(', ') : v)),
+
+  /** The value on a coloured pill, its colour from the config's `tone` */
+  badge: (): CellRenderer => (v, _r, ctx) => trust(`<span class="dt-badge" data-tone="${escape(ctx.tone(String(v)))}">${escape(v)}</span>`),
+
+  /** A date (a timestamp in milliseconds), like "27 Nov" (or `options` for Intl.DateTimeFormat; always UTC) */
+  date: (options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }): CellRenderer => (v, _r, ctx) =>
+    trust(typeof v === 'number' && isFinite(v) ? escape(formatter<Intl.DateTimeFormat>('d', ctx.locale, { ...options, timeZone: 'UTC' }).format(v)) : escape(v)),
+
+  /** A number, in the table's locale (with Intl.NumberFormat `options`) */
+  number: (options: Intl.NumberFormatOptions = {}): CellRenderer => (v, _r, ctx) =>
+    trust(isFinite(num(v)) ? escape(formatter<Intl.NumberFormat>('n', ctx.locale, options).format(num(v))) : escape(v)),
+
+  /** An amount of money, like £1,200 (whole units unless `options` say otherwise) */
+  currency: (currency = 'GBP', options: Intl.NumberFormatOptions = {}): CellRenderer =>
+    cells.number({ style: 'currency', currency, maximumFractionDigits: 0, ...options }),
+
+  /** Stars for a number from 0 to `max` (default 5), rounded to the nearest whole star */
+  rating: ({ max = 5 }: { max?: number } = {}): CellRenderer => (v, _r, ctx) => {
+    const n = Math.max(0, Math.min(max, Math.round(num(v) || 0)));
+    const stars = Array.from({ length: max }, (_, i) => svg(starPath, i < n ? 'is-on' : ''));
+    return trust(`<span class="dt-rating" role="img" aria-label="${escape(ctx.labels.outOf(n, max))}">${stars.join('')}</span>`);
+  },
+
+  /** A bar filled to the value, from 0 to 100, with the number beside it */
+  progress: ({ max = 100, label = true }: { max?: number; label?: boolean } = {}): CellRenderer => (v) => {
+    const pct = Math.max(0, Math.min(100, (num(v) / max) * 100 || 0));
+    return trust(`<span class="dt-meter"><span class="dt-meter-bar" role="img" aria-label="${Math.round(pct)}%"><span style="width:${pct}%"></span></span>${label ? `<span class="dt-meter-n" aria-hidden="true">${Math.round(pct)}%</span>` : ''}</span>`);
+  },
+
+  /** A tick for true, a faint dash for false */
+  boolean: (): CellRenderer => (v, _r, ctx) => {
+    const on = v === true || v === 'true' || v === 1;
+    return trust(on
+      ? `<span class="dt-bool is-on">${svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>')}<span class="dt-visually-hidden">${escape(ctx.labels.yes)}</span></span>`
+      : `<span class="dt-bool">–<span class="dt-visually-hidden">${escape(ctx.labels.no)}</span></span>`);
+  },
+
+  /** A picture: the value is its URL (or `src` says where it is), drawn at any ratio and size */
+  image: (options: ImageOptions = {}): CellRenderer => (v, r) => {
+    const url = options.src ? options.src(r) : typeof v === 'string' ? v : undefined;
+    if (!url) return '';
+    const h = options.size ?? 32;
+    const w = Math.round(h * ratioOf(options.ratio));
+    return trust(`<img class="dt-img" src="${escape(url)}" alt="${escape(options.alt?.(r) ?? '')}" loading="lazy" decoding="async" width="${w}" height="${h}" data-shape="${options.shape ?? 'rounded'}" style="width:${w}px;height:${h}px;object-fit:${options.fit ?? 'cover'}" />`);
+  },
+
+  /** A link. The value is the address unless `href` gives one, and the text unless `text` does */
+  link: ({ href, text, newTab = false }: { href?: (row: Row) => string; text?: (row: Row) => string; newTab?: boolean } = {}): CellRenderer => (v, r) => {
+    const url = safeHref(href ? href(r) : String(v ?? ''));
+    const label = text ? text(r) : String(v ?? '');
+    return trust(url ? `<a class="dt-link" href="${escape(url)}"${newTab ? ' target="_blank" rel="noopener noreferrer"' : ''}>${escape(label)}</a>` : escape(label));
+  },
+
+  /** Several values as badges: an array, or a comma-separated string */
+  tags: (): CellRenderer => (v, _r, ctx) => trust(`<span class="dt-tags">${list(v).map((t) => `<span class="dt-badge" data-tone="${escape(ctx.tone(t))}">${escape(t)}</span>`).join('')}</span>`),
+};
+
+export type CellType = 'text' | 'badge' | 'date' | 'number' | 'currency' | 'rating' | 'progress' | 'boolean' | 'image' | 'link' | 'tags';
+
+/** The renderer for a column `type` */
+export const typeRenderer = (type: CellType = 'text'): CellRenderer => (cells[type] as () => CellRenderer)();

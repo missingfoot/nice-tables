@@ -4,10 +4,12 @@
 // row menus, saved views, export and paging.
 // The markup it fills in is in markup.ts; the styles are tables.css.
 
+import { typeRenderer, type CellContent, type CellContext, type CellRenderer, type CellType } from './cells';
 import { defaultLabels, type Labels } from './labels';
 import { isPhone, menuIn, menuOut, reducedMotion } from './ui';
 
-export type Value = string | number;
+/** A cell's value: text, a number (dates are timestamps), true or false, a list (for tags), or nothing */
+export type Value = string | number | boolean | null | undefined | string[];
 /** A row's id: unique among the rows, as a number or a string ("7" and 7 count as the same id) */
 export type Id = string | number;
 export type Row = { id: Id } & Record<string, Value>;
@@ -15,12 +17,30 @@ export type Row = { id: Id } & Record<string, Value>;
 export type Column = {
   key: string;
   label: string;
-  type?: 'text' | 'badge' | 'date';
+  /** A built-in way to show the value (default text). Each is one of `cells`, which take options when used as `render` */
+  type?: CellType;
   /** A value shown as a dash, like "Unassigned" or an unrated 0 */
   empty?: Value;
-  /** How to show the value, like "12 h" or stars */
-  format?: (v: Value) => string;
+  /** How to show the value as text, like "12 h" (for text cells) */
+  format?: (v: Value, row: Row) => string;
+  /** Draws the cell: trusted HTML (escape the data, with html`` or escape()) or a DOM node. Overrides `type` */
+  render?: CellRenderer;
+  /** Where the value sits in its cell (numbers and money default to the right) */
+  align?: 'left' | 'center' | 'right';
+  /** A starting width in pixels; dragging the header's edge still changes it */
+  width?: number;
+  /** What the column sorts by, if not the value: a number or text */
+  sortValue?: (row: Row) => string | number;
+  /** What the search box finds in this column, if not the value */
+  searchValue?: (row: Row) => string;
+  /** What filters match, if not the value: one value or several (any of them can match) */
+  filterValue?: (row: Row) => string | string[];
+  /** What goes in the CSV export, if not the value */
+  exportValue?: (row: Row) => string | number;
 };
+
+/** What a card's hooks return: text (shown as it is, not as HTML), a DOM node, or nothing */
+export type CardContent = string | Node | null | undefined;
 
 export type Filter = { key: string; label: string; options: string[]; dots?: boolean };
 
@@ -71,8 +91,14 @@ export type TableConfig = {
   search: string[];
   sort: Sort;
   views: ViewPreset[];
-  /** A card's second line and badges, and what goes top right (the date, unless this says otherwise) */
-  card: { sub: (r: Row) => string; badges: (r: Row) => string[]; corner?: (r: Row) => string };
+  /** A card's second line and badges, and what goes top right (the date, unless this says otherwise). Strings are text;
+   *  a badge string is a value shown with its tone. `render` replaces the card's whole body (beside the checkbox and ⋯) */
+  card: {
+    sub?: (r: Row, ctx: CellContext) => CardContent;
+    badges?: (r: Row, ctx: CellContext) => (string | Node)[] | Node;
+    corner?: (r: Row, ctx: CellContext) => CardContent;
+    render?: (r: Row, ctx: CellContext) => CellContent;
+  };
   actions: Action[];
   /** Export hands the CSV here instead of downloading it as a file */
   onExport?: (csv: string, rows: Row[]) => void;
@@ -238,7 +264,8 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     return [...frozen, ...shown.filter((c) => !state.frozen.includes(c.key))];
   };
 
-  const badge = (v: string) => `<span class="dt-badge" data-tone="${tone[v] ?? 'grey'}">${esc(v)}</span>`;
+  const toneOf = (v: string) => tone[v] ?? 'grey';
+  const badge = (v: string) => `<span class="dt-badge" data-tone="${toneOf(v)}">${esc(v)}</span>`;
   // Avatars: initials on a soft colour picked from the name, so the same row always gets the same colour
   const avatarTones = ['blue', 'green', 'yellow', 'orange', 'purple'];
   const avatar = (r: Row) => {
@@ -252,14 +279,66 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   };
   const box = (r: Row) => `<input type="checkbox" class="dt-check" data-dt-select="${esc(keyOf(r))}" aria-label="${esc(L.select(nameOf(r)))}"${selected.has(keyOf(r)) ? ' checked' : ''} />`;
   const rowButton = (r: Row) => `<button type="button" class="dt-more" data-dt-row="${esc(keyOf(r))}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.actionsFor(nameOf(r)))}">${icon.more}</button>`;
-  const show = (c: Column, v: Value) => {
-    if (c.empty !== undefined && v === c.empty) return '<span class="dt-dim">–</span>';
-    if (c.type === 'date') return fmt(v as number);
-    if (c.type === 'badge') return badge(String(v));
-    return esc(c.format ? c.format(v) : v);
+
+  // Drawing cells. A renderer (a column's `render`, or its type's built-in one) returns HTML or a DOM node. Nodes go in
+  // once the HTML is set, in place of a placeholder; and whatever a renderer asked to tidy up runs before its cells
+  // are drawn again, and when the table is removed
+  let nodes: Node[] = [];
+  let cleanups: (() => void)[] = [];
+  const tidy = () => {
+    const fns = cleanups;
+    cleanups = [];
+    fns.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } });
+  };
+  const isNode = (x: unknown): x is Node => typeof Node !== 'undefined' && x instanceof Node;
+  const put = (out: CellContent): string => {
+    if (out === null || out === undefined) return '';
+    if (isNode(out)) { nodes.push(out); return `<span data-dt-slot="${nodes.length - 1}"></span>`; }
+    return String(out);   // a string, or what html`` returns
+  };
+  // A card's hooks: strings are text, nodes go in as they are
+  const text = (out: CardContent) => (isNode(out) ? put(out) : esc(out ?? ''));
+  const placeNodes = (into: HTMLElement) => {
+    if (nodes.length) into.querySelectorAll<HTMLElement>('[data-dt-slot]').forEach((s) => s.replaceWith(nodes[Number(s.dataset.dtSlot)]));
+  };
+  const locale = config.locale ?? 'en-GB';
+  const contexts = new Map<string, CellContext>();
+  const ctxFor = (column: Column, where: 'row' | 'card') => {
+    const id = `${where}:${column.key}`;
+    let c = contexts.get(id);
+    if (!c) contexts.set(id, (c = { column, where, locale, labels: L, tone: toneOf, onCleanup: (fn) => { cleanups.push(fn); } }));
+    return c;
+  };
+  const renderers = new Map<Column, CellRenderer>();
+  const rendererOf = (c: Column) => {
+    let fn = renderers.get(c);
+    if (!fn) renderers.set(c, (fn = c.render ?? typeRenderer(c.type)));
+    return fn;
+  };
+  const show = (c: Column, r: Row) => {
+    const v = r[c.key];
+    if ((c.empty !== undefined && v === c.empty) || (!c.render && (v === null || v === undefined))) return '<span class="dt-dim">–</span>';
+    return put(rendererOf(c)(v, r, ctxFor(c, 'row')));
   };
   const cell = (r: Row, c: Column) =>
-    c.key === title ? `<span class="dt-name">${box(r)}${avatar(r)}<span>${esc(nameOf(r))}</span></span>` : show(c, r[c.key]);
+    c.key === title ? `<span class="dt-name">${box(r)}${avatar(r)}<span>${c.render ? show(c, r) : esc(nameOf(r))}</span></span>` : show(c, r);
+  // A card: the checkbox, avatar, name and corner, the second line and the badges, and the ⋯ button; or the app's own body
+  const card = (r: Row) => {
+    const cx = ctxFor(colOf(title), 'card');
+    const sel = selected.has(keyOf(r)) ? ' is-selected' : '';
+    if (config.card.render) return `<li class="dt-list-custom${sel}">${box(r)}<div class="dt-list-body">${put(config.card.render(r, cx))}</div>${rowButton(r)}</li>`;
+    const b = config.card.badges?.(r, cx) ?? [];
+    const corner = config.card.corner ? text(config.card.corner(r, cx)) : dateKey && typeof r[dateKey] === 'number' ? esc(fmt(r[dateKey] as number)) : '';
+    return `
+      <li${sel ? ` class="${sel.trim()}"` : ''}>
+        ${box(r)}
+        ${avatar(r)}
+        <div class="dt-list-top"><span class="dt-list-name">${esc(nameOf(r))}</span><span class="dt-list-date">${corner}</span></div>
+        ${rowButton(r)}
+        <div class="dt-list-sub">${text(config.card.sub?.(r, cx))}</div>
+        <div class="dt-list-badges">${Array.isArray(b) ? b.map((x) => (isNode(x) ? put(x) : badge(String(x)))).join('') : put(b)}</div>
+      </li>`;
+  };
 
   function dateRange(d: Dates): [number, number] | null {
     if (d.preset === 'custom') {
@@ -291,25 +370,42 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
   const opNames: Record<Op, string> = { is: L.is, not: L.isNot, has: L.contains, lacks: L.doesNotContain };
   const anyFilter = () => !!dateRange(state.dates) || activeKeys().length > 0;
   // What "contains" looks in: the value as stored and as shown, like 800 and £800
-  const textOf = (r: Row, key: string) => { const c = colOf(key); const v = r[key]; return `${v} ${c?.format ? c.format(v) : ''}`.toLowerCase(); };
+  // A value as text: lists joined, nothing as nothing
+  const valueText = (v: Value) => (Array.isArray(v) ? v.join(' ') : v === null || v === undefined ? '' : String(v));
+  // What a filter matches against: the column's filterValue, or the value (a list matches if any of it does)
+  const filterOf = (r: Row, key: string): string[] => {
+    const col = colOf(key);
+    const v = col?.filterValue ? col.filterValue(r) : r[key];
+    return Array.isArray(v) ? v.map(String) : [v === null || v === undefined ? '' : String(v)];
+  };
+  const textOf = (r: Row, key: string) => {
+    const col = colOf(key);
+    return `${filterOf(r, key).join(' ')} ${col?.format && !col.filterValue ? col.format(r[key], r) : ''}`.toLowerCase();
+  };
   const matches = (r: Row, key: string, c: Cond) =>
-    c.op === 'is' ? c.values.includes(String(r[key]))
-    : c.op === 'not' ? !c.values.includes(String(r[key]))
+    c.op === 'is' ? filterOf(r, key).some((v) => c.values.includes(v))
+    : c.op === 'not' ? !filterOf(r, key).some((v) => c.values.includes(v))
     : textOf(r, key).includes(c.text.trim().toLowerCase()) === (c.op === 'has');
+  // What the search box looks in: each search column's searchValue, or its value
+  const searchCols = config.search.map((k) => ({ k, col: columns.find((c) => c.key === k) }));
+  const searchText = (r: Row) => searchCols.map(({ k, col }) => (col?.searchValue ? col.searchValue(r) : valueText(r[k]))).join(' ').toLowerCase();
+  // What a column sorts by: its sortValue, its rank, or its value (lists as text, true after false)
+  const sortable = (v: Value): string | number => (Array.isArray(v) ? v.join(', ') : typeof v === 'boolean' ? Number(v) : v ?? '');
 
   function results() {
     const q = state.q.trim().toLowerCase();
     const dr = dateRange(state.dates);
     const conds = activeKeys().map((k) => [k, state.filters[k]] as const);
     const out = rows.filter((r) => {
-      if (q && !config.search.map((k) => r[k]).join(' ').toLowerCase().includes(q)) return false;
+      if (q && !searchText(r).includes(q)) return false;
       if (dr && dateKey && ((r[dateKey] as number) < dr[0] || (r[dateKey] as number) > dr[1])) return false;
       return conds.every(([k, c]) => matches(r, k, c));
     });
     // Each sort level breaks the ties of the one before
     const levels = state.sort.map(({ key, dir }) => {
       const rank = config.rank?.[key];
-      return { dir, val: (r: Row) => (rank ? rank[String(r[key])] ?? 99 : r[key]) };
+      const col = colOf(key);
+      return { dir, val: (r: Row) => (col?.sortValue ? col.sortValue(r) : rank ? rank[String(r[key])] ?? 99 : sortable(r[key])) };
     });
     return out.sort((a, b) => {
       for (const { dir, val } of levels) {
@@ -352,10 +448,12 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     { id: 'frozen', label: L.resetFrozen },
   ] as const;
   const changedParts = () => parts.filter((p) => JSON.stringify(state[p.id]) !== JSON.stringify(views[activeView].state[p.id]));
-  // A column dragged to a width keeps it, and long values in it end in "…"
-  const widthAttr = (key: string) => {
-    const w = state.widths[key];
-    return w ? ` class="dt-sized" style="width:${w}px;min-width:${w}px;max-width:${w}px"` : '';
+  // A column dragged to a width (or given one) keeps it, and long values in it end in "…". Numbers and money sit right
+  const cellAttr = (c: Column) => {
+    const w = state.widths[c.key] ?? c.width;
+    const align = c.align ?? (c.type === 'number' || c.type === 'currency' ? 'right' : 'left');
+    const cls = `${w ? 'dt-sized' : ''}${align !== 'left' ? ` dt-align-${align}` : ''}`.trim();
+    return `${cls ? ` class="${cls}"` : ''}${w ? ` style="width:${w}px;min-width:${w}px;max-width:${w}px"` : ''}`;
   };
 
   function render() {
@@ -377,7 +475,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
       const lvl = state.sort[at];
       const all = c.key === title ? `<input type="checkbox" class="dt-check" data-dt-select-all aria-label="${esc(L.selectAllOnPage)}"${onPage && onPage === shown.length ? ' checked' : ''} />` : '';
       const arrow = lvl ? `${lvl.dir === 1 ? icon.up : icon.down}${state.sort.length > 1 ? `<span class="dt-sort-n">${at + 1}</span>` : ''}` : '';
-      return `<th scope="col"${widthAttr(c.key)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
+      return `<th scope="col"${cellAttr(c)} aria-sort="${lvl ? (lvl.dir === 1 ? 'ascending' : 'descending') : 'none'}"><span class="dt-name">${all}<button type="button" data-dt-sort="${c.key}">${c.label}${arrow}</button><button type="button" class="dt-col-menu" data-dt-col-menu="${c.key}" aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.columnOptions(c.label))}">${icon.chevron}</button></span><span class="dt-resize" data-dt-resize="${c.key}" aria-hidden="true"></span></th>`;
     }).join('')}<th class="dt-actions">${changedParts().length ? `<button type="button" class="dt-more dt-reset" data-dt-reset-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(L.resetSortAndColumns)}">${icon.undo}</button>` : `<span class="dt-visually-hidden">${esc(L.actions)}</span>`}</th></tr>`;
     // The header only changes with sorting, columns or selection, not as you type: leave it alone when it's the same
     if (headHtml !== lastHead) { head.innerHTML = headHtml; lastHead = headHtml; }
@@ -386,16 +484,14 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
 
     // Only the layout on show is drawn: rows or cards, not both
     shownLayout = layoutNow();
-    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${widthAttr(c.key)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
-    list.innerHTML = shownLayout === 'rows' ? '' : shown.map((r) => `
-      <li${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>
-        ${box(r)}
-        ${avatar(r)}
-        <div class="dt-list-top"><span class="dt-list-name">${esc(nameOf(r))}</span><span class="dt-list-date">${esc(config.card.corner ? config.card.corner(r) : fmt(r[dateKey] as number))}</span></div>
-        ${rowButton(r)}
-        <div class="dt-list-sub">${esc(config.card.sub(r))}</div>
-        <div class="dt-list-badges">${config.card.badges(r).map(badge).join('')}</div>
-      </li>`).join('');
+    tidy();
+    nodes = [];
+    body.innerHTML = shownLayout === 'cards' ? '' : shown.map((r) => `<tr${selected.has(keyOf(r)) ? ' class="is-selected"' : ''}>${cols.map((c) => `<td${cellAttr(c)}>${cell(r, c)}</td>`).join('')}<td class="dt-actions">${rowButton(r)}</td></tr>`).join('');
+    placeNodes(body);
+    nodes = [];
+    list.innerHTML = shownLayout === 'rows' ? '' : shown.map(card).join('');
+    placeNodes(list);
+    nodes = [];
     empty.hidden = all.length > 0;
     range.textContent = all.length ? L.range(page * pageSize + 1, page * pageSize + shown.length, all.length) : L.noResults;
     pageLabel.textContent = L.page(page + 1, pages);
@@ -719,7 +815,13 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     const cols = visible();
     const field = (v: Value) => (/[",\n\r]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
     const line = (vals: Value[]) => vals.map(field).join(',');
-    return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => (c.type === 'date' ? iso(r[c.key] as number) : r[c.key] ?? ''))))].join('\r\n');
+    const value = (c: Column, r: Row): string | number => {
+      const v = r[c.key];
+      if (c.exportValue) return c.exportValue(r);
+      if (c.type === 'date' && typeof v === 'number' && isFinite(v)) return iso(v);
+      return Array.isArray(v) ? v.join('; ') : typeof v === 'boolean' ? String(v) : v ?? '';
+    };
+    return [line(cols.map((c) => c.label)), ...out.map((r) => line(cols.map((c) => value(c, r))))].join('\r\n');
   }
   function exportRows(which: string) {
     const out = which === 'selected' ? results().filter((r) => selected.has(keyOf(r))) : which === 'view' ? results() : rows;
@@ -1222,7 +1324,7 @@ export function fillTable(root: HTMLElement, config: TableConfig): () => void {
     resized();
   }) : null;
   watch?.observe(root);
-  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); });
+  signal.addEventListener('abort', () => { watch?.disconnect(); clearTimeout(toastTimer); tidy(); });
 
   render();
   return () => stop.abort();

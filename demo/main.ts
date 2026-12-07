@@ -1,6 +1,7 @@
 // The demo: one table, the same data behind folder tabs, and the React wrappers, with a light / dark switch
 import '../src/tables.css';
 import { mountTable, mountTableTabs, type TableTab } from '../src/index';
+import projects from './data/projects';
 import referrals from './data/referrals';
 import tasks from './data/tasks';
 import { mountReact } from './react-demo';
@@ -14,6 +15,9 @@ const tabs: TableTab[] = [
 
 mountTable(document.getElementById('single')!, referrals());
 mountTableTabs(document.getElementById('tabs')!, { label: 'Data in the table below', tabs });
+
+// Custom cells
+mountTable(document.getElementById('cells')!, projects());
 
 // Settings: a locale for dates and numbers, a page size with choices, and some of the words changed
 mountTable(document.getElementById('settings')!, {

@@ -6,7 +6,8 @@ import type { Labels } from './labels';
 import { tableMarkup, uniqueId } from './markup';
 
 export { icon } from './engine';
-export type { Action, Column, Filter, Id, Row, Sort, TableConfig, Value, ViewPreset } from './engine';
+export type { Action, CardContent, Column, Filter, Id, Row, Sort, TableConfig, Value, ViewPreset } from './engine';
+export { cells, escape, html, type CellContent, type CellContext, type CellRenderer, type CellType, type ImageOptions } from './cells';
 export { defaultLabels, type Labels } from './labels';
 export { tableMarkup } from './markup';
 
