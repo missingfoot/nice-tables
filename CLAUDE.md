@@ -38,7 +38,6 @@ A config-driven data table with no runtime dependencies: plain TypeScript (`moun
 
 ## Status
 
-- 0.1.0 is on `main`.
-- 0.2.0 (control from the app, settings, server mode, faster search, custom cells, images of any shape, robust CSS and date formats) is on the branch `claude/cool-mccarthy-hio19x`, pending a final review.
+- 0.2.0 is on `main` (13 review rounds). Known small issues are GitHub issues #1–#9; #1–#3 (crashes from odd values or throwing hooks) come first, in 0.2.1.
 - The package isn't published to npm yet; install from GitHub with `npm i github:missingfoot/nice-tables`.
 - After 0.2 merges, jamessparkes.com switches from its own copy of the table to this package, keeping only its site-specific extras.
